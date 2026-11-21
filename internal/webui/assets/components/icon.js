@@ -13,6 +13,7 @@ const paths = {
   image: 'M3 3h18v18H3z M3 17l6-6 4 4 3-3 5 5 M7 7h1',
   settings: 'M4 6h16 M4 12h16 M4 18h16 M8 3v6 M16 9v6 M10 15v6',
   activity: 'M2 12h5l3-8 4 16 3-8h5',
+  clock: 'M12 7v5l3 2 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',
   download: 'M12 2v13 M7 10l5 5 5-5 M3 16v5h18v-5',
   info: 'M12 11v6 M12 7h.01 M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20',
   menu: 'M3 6h18 M3 12h18 M3 18h18',

@@ -99,6 +99,14 @@ export const routes = [
     load: () => import('../features/actions/page.js')
   },
   {
+    id: 'tasks',
+    group: 'automation',
+    title: '定时任务',
+    description: '管理调度、手动执行与执行记录。',
+    icon: 'clock',
+    load: () => import('../features/tasks/page.js')
+  },
+  {
     id: 'plugins',
     group: 'automation',
     title: '本地插件',

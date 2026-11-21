@@ -9,7 +9,7 @@ import { row, help, badge } from '../components/ui.js';
 export function useSettings(context, view, section) {
   const api = configurationAPI(view.signal);
   const state = reactive({ config: {}, draft: null, original: '', revision: '', selected: -1, persisted: [] });
-  const collection = ['nodes', 'connections', 'routes', 'commands'].includes(section);
+  const collection = ['nodes', 'connections', 'routes', 'commands', 'tasks'].includes(section);
   function receive(result) {
     state.config = result.config;
     state.revision = result.revision;
