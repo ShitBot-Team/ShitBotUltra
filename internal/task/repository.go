@@ -96,17 +96,26 @@ func (r repository) insert(ctx context.Context, run Run, key string, cursorAt ti
 			cursorID = "manual:" + run.TaskID
 		}
 		{
-			var due int64
+			var due, lastManualAt int64
 			var slot string
-			err := tx.QueryRowContext(ctx, "SELECT last_due_at,last_slot FROM task_cursors WHERE task_id=?", cursorID).Scan(&due, &slot)
+			err := tx.QueryRowContext(ctx, "SELECT last_due_at,last_slot,last_manual_at FROM task_cursors WHERE task_id=?", cursorID).Scan(&due, &slot, &lastManualAt)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
-			if err == nil && (due >= cursorAt.UnixMilli() || slot == key) {
-				return nil
+			if err == nil {
+				if due >= cursorAt.UnixMilli() || slot == key {
+					return nil
+				}
+				if run.Trigger == "manual" && lastManualAt > 0 && run.CreatedAt.UnixMilli()-lastManualAt < int64(10*time.Second/time.Millisecond) {
+					return fault.New("RATE_LIMITED", "同一任务手动提交至少间隔 10 秒")
+				}
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO task_cursors(task_id,last_due_at,last_slot) VALUES(?,?,?)
-				ON CONFLICT(task_id) DO UPDATE SET last_due_at=excluded.last_due_at,last_slot=excluded.last_slot`, cursorID, cursorAt.UnixMilli(), key); err != nil {
+			manualAt := int64(0)
+			if run.Trigger == "manual" {
+				manualAt = run.CreatedAt.UnixMilli()
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO task_cursors(task_id,last_due_at,last_slot,last_manual_at) VALUES(?,?,?,?)
+				ON CONFLICT(task_id) DO UPDATE SET last_due_at=excluded.last_due_at,last_slot=excluded.last_slot,last_manual_at=MAX(task_cursors.last_manual_at,excluded.last_manual_at)`, cursorID, cursorAt.UnixMilli(), key, manualAt); err != nil {
 				return err
 			}
 		}

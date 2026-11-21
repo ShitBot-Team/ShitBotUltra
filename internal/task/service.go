@@ -201,6 +201,9 @@ func (s *Service) Manual(ctx context.Context, taskID, requestID, revision string
 	inserted, err := s.repo.insert(acceptCtx, run, "manual:"+requestID, at)
 	cancel()
 	if err != nil {
+		if fault.Is(err, "RATE_LIMITED") {
+			return Run{}, err
+		}
 		// A storage timeout may race COMMIT. Do not execute an ambiguous claim.
 		s.pauseLocked()
 		return Run{}, err
