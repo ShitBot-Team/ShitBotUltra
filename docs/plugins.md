@@ -10,6 +10,10 @@ JavaScript 由 Goja 在进程内串行运行，每个插件有 64 项队列和 5
 
 回调返回同步 JSON 值，命令可返回文本、统一消息对象或 null。异步 Promise 返回值会报错；不提供 Node.js `require`、文件系统、网络和定时器全局。应将需要的 JS 依赖打包为单入口。模板 HTML 的 `ultra.ready()` 与插件的 `ultra.call()` 是不同接口。
 
+`onCommand` 收到的 `message_id` 是平台原生消息 ID。命令返回的文字或消息对象由 Core 关联该消息回复；命令执行期间向同一路由调用 `messages.send` 且未填写 `reply_to` 时，也采用当前触发消息。事件回调、定时任务或其他路由的发送不会自动获得回复授权。
+
+图片可使用 `{type: "image", resource_id: result.resource_id}`，其中 `result` 来自 `render.request`。命令返回消息对象与 `messages.send` 使用相同的资源读取权限检查，均要求 `render.request`，并把资源解析为适配器可发送的图片数据；消息为 1–64 个段，本地图片总量上限 16 MiB，具体适配器还可有更小的限制。命令的权限检查、执行与返回消息绑定到同一个插件实例；停用或重新启用后不会使用新实例的授权处理旧结果。已经送达平台的消息不能通过停用撤销。
+
 `ultra.call(method, request)` 的服务：
 
 | 方法 | 所需能力 | 范围 |

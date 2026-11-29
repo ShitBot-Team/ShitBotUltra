@@ -34,6 +34,8 @@ export default definePage(context => {
 
 表单型配置优先复用 `useSettings`；列表型配置可参考 `collectionPage`，它只负责列表、草稿、添加/删除和保存，具体字段由功能模块提供。不要让共享组件引用具体的节点、绑定或插件业务。
 
+`collectionPage` 同时接受静态定义与 `(context, view) => definition` 工厂。可提供 `key` 指定记录标识（默认 `id`，命令使用 `name`）、`create(config, context)` 生成新记录、`load(config)` 读取辅助列表，以及 `validate(draft, config)` 在保存前给出字段提示。传给 `create` 的当前分区使用本页草稿，其他分区来自读取的配置快照，避免连续新增记录时套用过时默认值。服务端仍负责完整校验和 ETag 冲突处理。
+
 ## 生命周期与契约
 
 - 所有请求经 `api/client.js`，只发送同源 `/api/v1/` 路径。不要把 Token 存入 localStorage、查询参数、图片 URL 或页面日志。

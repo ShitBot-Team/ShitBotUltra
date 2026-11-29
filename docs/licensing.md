@@ -33,7 +33,7 @@ Ultra 当前版本以各仓库根目录的 AGPL-3.0-only `LICENSE` 为准。历�
 
 ## 第三方模板与浏览器资源
 
-计划适配并内置 [EasyBot Image Templates](https://github.com/BaizhouziYou/easybot-image-templates) 的服务器在线列表、玩家统计资料卡和服务器性能监控模板，作者署名为 **BaiZhouziYou**。当前只写计划，没有复制其模板、字体或媒体素材。
+已适配并内置 [EasyBot Image Templates](https://github.com/BaizhouziYou/easybot-image-templates) 的服务器在线列表、玩家统计资料卡和服务器性能监控模板，作者署名为 **BaiZhouziYou**。实际随包文件、固定来源和适配记录见根目录 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) 及各模板目录中的许可与声明；不据此扩大其他素材的许可范围。
 
 上游自有源码标注 AGPL-3.0-only，并另提供 [NOTICE.md](https://github.com/BaizhouziYou/easybot-image-templates/blob/main/NOTICE.md)、[附加条款](https://github.com/BaizhouziYou/easybot-image-templates/blob/main/docs/ADDITIONAL_TERMS.md)及[第三方声明](https://github.com/BaizhouziYou/easybot-image-templates/blob/main/THIRD_PARTY_NOTICES.md)。实际引入时固定上游版本，保留这些文件及 LICENSE，记录适配内容和修改日期；在模板详情与关于 / 致谢页显示作者、项目名称和源码链接，不把衍生版本宣称成原作者运营或认可的项目。上游附加条款未要求每张输出图片添加水印。
 

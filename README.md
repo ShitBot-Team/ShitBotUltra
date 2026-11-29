@@ -25,6 +25,8 @@ ShitBotUltra 是基于 [ShitBot](https://github.com/hutuyee/ShitBot) 功能重�
 
 内置控制台覆盖服务器、机器人适配器、消息路由、命令、玩家、绑定、导入、模板与插件管理。
 
+支持 OneBot v11 和 QQ 官方机器人。QQ 官方接入使用独立 AppID / AppSecret，可处理群、C2C、频道和频道私信；具体授权、回复窗口和发送限制见[QQ 官方接入说明](docs/qqofficial.md)。在“消息路由”读取最近观察到的会话，可直接采用平台返回的会话 ID。
+
 - [功能与使用说明](docs/webui.md)
 - [按模块扩展页面](docs/webui-development.md)
 - [当前实现与验证边界](docs/implementation-status.md)

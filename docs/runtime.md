@@ -64,7 +64,9 @@ func serve(parent context.Context, dir, version string, log *slog.Logger) error 
 
 `login_gate` 标记处理登录拦截的节点。`actions` 是管理员允许的动作列表，执行时还必须出现在游戏节点握手的 `capabilities` 中。`command.execute` 是游戏控制台命令，不是操作系统 shell。快捷命令的参数按配置的正则逐项校验，不能把群消息直接当作任意控制台命令执行。
 
-一条路由不能跨身份网络；一个机器人会话不能映射到不同网络，也只能有一个命令路由。OneBot v11 的数字身份使用 `qq.numeric/global`；官方 QQ openid、Discord 等应由不同的适配器身份模型表示。
+一条路由不能跨身份网络；一个机器人会话不能映射到不同网络，也只能有一个命令路由。OneBot v11 的数字身份使用 `qq.numeric/global`；QQ 官方群 / C2C 使用 `qq.official/AppID`，频道 / 频道私信使用 `qq.channel/AppID`，用户身份取 `author.id`。不同平台或应用作用域的 ID 不自动合并。
+
+内置适配器类型是 `onebot.v11` 与 `qq.official`，宿主不能覆盖这两个工厂名。`connections[].options` 是协议设置对象，经 JSON 传给 `adapter.Config.Options`；凭据继续通过 `token` 引用。QQ 官方的默认 API、沙盒、事件订阅、回复条件和限制见 [QQ 官方接入](qqofficial.md)。`GET /api/v1/conversations` 提供最多 256 个最近观察到的路由地址，供管理界面发现官方不透明会话 ID。
 
 ## HTTP 与接入约束
 
