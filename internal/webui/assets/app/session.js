@@ -26,9 +26,41 @@ export function createSession() {
   let stopStream = () => {};
   let hooks = null;
   let navigate = () => {};
+  let summaryTimer;
+  let summaryRequest = null;
+  let refreshVersion = 0;
   const api = coreAPI();
+  function cancelConnectionRefresh() {
+    clearTimeout(summaryTimer);
+    summaryTimer = undefined;
+    summaryRequest?.abort();
+    summaryRequest = null;
+  }
+  // Connection events only contain IDs. Fetch one fresh snapshot after a burst
+  // instead of leaving the navigation and connection pages stale for a minute.
+  function scheduleConnections() {
+    if (!state.authenticated || summaryTimer !== undefined) return;
+    const epoch = sessionGeneration();
+    summaryTimer = setTimeout(async () => {
+      summaryTimer = undefined;
+      summaryRequest?.abort();
+      const controller = new AbortController();
+      summaryRequest = controller;
+      try {
+        const connections = await coreAPI(controller.signal).connections();
+        if (epoch === sessionGeneration() && !controller.signal.aborted) state.connections = connections;
+      } catch {
+        // The event stream keeps its own reconnect state. A later connection
+        // event or the explicit refresh will retry this read without a toast.
+      } finally {
+        if (summaryRequest === controller) summaryRequest = null;
+      }
+    }, 200);
+  }
   async function refresh() {
     const epoch = sessionGeneration();
+    const version = ++refreshVersion;
+    cancelConnectionRefresh();
     const [status, connections, networks, webui, rendering, updates, settings] = await Promise.all([
       api.status(),
       api.connections(),
@@ -40,7 +72,7 @@ export function createSession() {
       // of the source editor while the Core is still running its valid snapshot.
       request('/api/v1/config/sections').then(value => ({ value }), error => ({ error }))
     ]);
-    if (epoch !== sessionGeneration()) return;
+    if (epoch !== sessionGeneration() || version !== refreshVersion) return;
     Object.assign(state, {
       status,
       connections,
@@ -55,6 +87,8 @@ export function createSession() {
   }
   function logout() {
     stopStream();
+    cancelConnectionRefresh();
+    refreshVersion++;
     setToken('');
     hooks = null;
     Object.assign(state, initial());
@@ -76,7 +110,11 @@ export function createSession() {
       event => {
         state.events.unshift(event);
         state.events = state.events.slice(0, 100);
-        if (event.type === 'connections') state.connections = event.data;
+        if (event.type === 'connections') {
+          cancelConnectionRefresh();
+          state.connections = event.data;
+        }
+        if (['node.connected', 'node.disconnected', 'adapter.error'].includes(event.type)) scheduleConnections();
         if (event.type === 'update.changed') state.updates = event.data;
         if (event.type === 'webui.changed') state.webui = event.data;
         if (event.type === 'config.saved') {
@@ -92,6 +130,7 @@ export function createSession() {
       },
       value => {
         state.streamState = value;
+        if (value === '已连接') scheduleConnections();
       }
     );
   }
