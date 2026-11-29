@@ -10,6 +10,26 @@ servers:
 security:
 - bearerAuth: []
 paths:
+  /conversations:
+    get:
+      operationId: listObservedConversations
+      description: Up to 256 recently observed incoming message conversations, newest observation first. This in-memory list is cleared at Core restart and contains no message text or sender information. A conversation can be discovered before any route exists. Copy its platform, scope, kind and opaque ID together when configuring a route; an official QQ group ID is not a numeric QQ group number.
+      responses:
+        '200':
+          description: Recently observed conversations
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 256
+                    items:
+                      $ref: '#/components/schemas/ObservedConversation'
+        default:
+          $ref: '#/components/responses/Error'
   /tasks:
     get:
       operationId: listActiveTasks
@@ -1194,6 +1214,19 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
   schemas:
+    ObservedConversation:
+      type: object
+      additionalProperties: false
+      required: [connection_id, conversation, last_seen_at]
+      properties:
+        connection_id:
+          type: string
+        conversation:
+          $ref: '#/components/schemas/ConversationConfig'
+        last_seen_at:
+          type: string
+          format: date-time
+          description: Time at which Core last observed a valid incoming message in this conversation.
     ErrorResponse:
       type: object
       required:
@@ -2210,17 +2243,45 @@ components:
         type:
           type: string
           pattern: ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$
+          description: Built-ins are onebot.v11 and qq.official; hosts can register additional protocol names.
         enabled:
           type: boolean
         endpoint:
           type: string
+          description: OneBot WebSocket URL; QQ official HTTPS API base (empty selects the official production or sandbox service).
         token:
           type: string
           description: Only file:NAME or env:NAME references; never secret values.
         account_id:
           type: string
+          description: OneBot numeric bot account, or QQ official AppID. Official conversation scope must equal this AppID.
         allow_insecure_remote:
           type: boolean
+        options:
+          type: object
+          description: Protocol-specific non-secret settings, at most 16 KiB JSON. QQ official accepts sandbox, intents and shard. Credentials remain in token references.
+          additionalProperties: true
+    QQOfficialOptions:
+      type: object
+      additionalProperties: false
+      properties:
+        sandbox:
+          type: boolean
+          default: false
+        intents:
+          type: integer
+          minimum: 1
+          maximum: 4294967295
+          default: 33554432
+          description: Event bitmask. Default group and C2C events; add channel AT (1073741824) or channel DM (4096) only when authorized. This adapter does not infer channel departures from guild member events.
+        shard:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items:
+            type: integer
+            minimum: 0
+          description: '[shard index, shard count]; default [0, 1]. Index must be less than count.'
     GameNodeConfig:
       type: object
       additionalProperties: false
@@ -2269,8 +2330,10 @@ components:
       properties:
         platform:
           type: string
+          description: qq.numeric for OneBot; qq.official for official group/C2C; qq.channel for official channels and channel DMs.
         scope:
           type: string
+          description: global for OneBot; QQ AppID for official conversations. IDs from different platforms or scopes are never merged.
         id:
           type: string
         kind:

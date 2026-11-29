@@ -14,6 +14,7 @@ import (
 
 	bridge "github.com/ShitBot-Team/ShitBotUltra/api/bridge/v1"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/adapter/onebotv11"
+	"github.com/ShitBot-Team/ShitBotUltra/internal/adapter/qqofficial"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/adapter/registry"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/binding"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/command"
@@ -62,6 +63,9 @@ type Engine struct {
 	queues      [4]chan adapter.Event
 	wg          sync.WaitGroup
 	closeOnce   sync.Once
+
+	conversationMu sync.Mutex
+	conversations  map[string]ObservedConversation
 }
 
 func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, db *sqlite.Store, logger *slog.Logger, factories map[string]adapter.Factory) (*Engine, error) {
@@ -118,6 +122,9 @@ func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, d
 	if err := r.Register("onebot.v11", onebotv11.New); err != nil {
 		return nil, err
 	}
+	if err := r.Register("qq.official", qqofficial.New); err != nil {
+		return nil, err
+	}
 	for kind, factory := range factories {
 		if err := r.Register(kind, factory); err != nil {
 			return nil, err
@@ -134,7 +141,11 @@ func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, d
 		if used[token] {
 			return nil, errors.New("bot credentials must not reuse admin or node credentials")
 		}
-		instance, err := r.Create(conn.Type, adapter.Config{ID: conn.ID, Endpoint: conn.Endpoint, Token: token, AccountID: conn.AccountID, QueueSize: 64, RequestTimeout: 15 * time.Second})
+		options, err := json.Marshal(conn.Options)
+		if err != nil {
+			return nil, fmt.Errorf("invalid options for connection %s", conn.ID)
+		}
+		instance, err := r.Create(conn.Type, adapter.Config{ID: conn.ID, Endpoint: conn.Endpoint, Token: token, AccountID: conn.AccountID, QueueSize: 64, RequestTimeout: 15 * time.Second, Options: options})
 		if err != nil {
 			return nil, err
 		}
@@ -186,6 +197,7 @@ func (e *Engine) Start() error {
 				if event.ConnectionID != id || !adapter.ValidID(event.ID) || event.Sender.Validate() != nil || event.Conversation.Validate() != nil {
 					return errors.New("invalid adapter event")
 				}
+				e.ObserveConversation(event)
 				index := crc32.ChecksumIEEE([]byte(id+"\x1f"+event.Conversation.Key())) % uint32(len(e.queues))
 				select {
 				case <-ctx.Done():
@@ -369,8 +381,31 @@ func (e *Engine) send(ctx context.Context, route config.Route, message adapter.M
 	}
 	if _, err := instance.Send(ctx, route.Conversation, message); err != nil {
 		e.logger.Warn("机器人消息未确认送达", "connection", route.ConnectionID)
-		e.Events.Publish("delivery.failed", map[string]string{"connection_id": route.ConnectionID})
+		e.Events.Publish("delivery.failed", map[string]string{"connection_id": route.ConnectionID, "error_code": fault.Public(adapterError(err)).Code})
 	}
+}
+
+func adapterError(err error) error {
+	switch {
+	case errors.Is(err, adapter.ErrOffline):
+		return fault.New("UNAVAILABLE", "机器人连接离线")
+	case errors.Is(err, adapter.ErrBusy):
+		return fault.New("BUSY", "机器人请求队列已满")
+	case errors.Is(err, adapter.ErrUnsupported):
+		return fault.New("UNSUPPORTED_CAPABILITY", "机器人不支持该消息或会话操作")
+	case errors.Is(err, adapter.ErrUnknownResult):
+		return fault.New("RESULT_UNKNOWN", "消息发送结果未知，请确认后再决定是否重发")
+	default:
+		return err
+	}
+}
+
+// A reply keeps its originating message ID all the way through rendering or a
+// plugin call. Active forwarding and scheduled messages do not acquire a reply
+// merely because somebody recently spoke in the same conversation.
+func (e *Engine) reply(ctx context.Context, route config.Route, messageID string, message adapter.Message) {
+	message.ReplyTo = messageID
+	e.send(ctx, route, message)
 }
 
 func (e *Engine) notify(ctx context.Context, node config.Node, text string) {
@@ -456,7 +491,8 @@ func (e *Engine) handleBot(ctx context.Context, event adapter.Event) {
 }
 
 func (e *Engine) botCommand(ctx context.Context, event adapter.Event, route config.Route, text string) {
-	reply := func(text string) { e.send(ctx, route, adapter.Text(text)) }
+	ctx = context.WithValue(ctx, botReplyContextKey{}, botReplyContext{routeID: route.ID, messageID: event.ReplyID()})
+	reply := func(text string) { e.reply(ctx, route, event.ReplyID(), adapter.Text(text)) }
 	args, err := command.Split(strings.TrimPrefix(text, "/"))
 	if err != nil || len(args) == 0 {
 		reply("命令格式无效；包含空格的玩家名请用双引号包围。")
@@ -520,7 +556,7 @@ func (e *Engine) botCommand(ctx context.Context, event adapter.Event, route conf
 		for _, p := range players {
 			names = append(names, p.Player.Name)
 		}
-		if e.sendImage(ctx, route, e.Config.Rendering.OnlineTemplate, map[string]any{"network_id": network, "players": players, "updated_at": time.Now().UTC()}) {
+		if e.sendImage(ctx, route, event.ReplyID(), e.Config.Rendering.OnlineTemplate, map[string]any{"network_id": network, "players": players, "updated_at": time.Now().UTC()}) {
 			return
 		}
 		reply(forwarding.Clean(fmt.Sprintf("在线玩家 %d：%s", len(names), strings.Join(names, "、")), 3000))

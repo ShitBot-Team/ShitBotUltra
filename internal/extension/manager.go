@@ -464,29 +464,63 @@ func (m *Manager) Emit(event sdk.Event) {
 		worker.event(event)
 	}
 }
-func (m *Manager) Command(name, route, network string) (string, sdk.Command, bool) {
+
+// CommandInvocation binds policy checks, execution and the returned message to
+// one worker instance. A disable/re-enable cannot substitute a different plugin
+// version between command lookup and the reply.
+type CommandInvocation struct {
+	ID         string
+	Definition sdk.Command
+	manager    *Manager
+	worker     *worker
+}
+
+func (m *Manager) Command(name, route, network string) (*CommandInvocation, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.closed {
+		return nil, false
+	}
 	for id, worker := range m.workers {
-		if !slices.Contains(worker.grant.Capabilities, "commands") || !slices.Contains(worker.grant.Routes, route) || !slices.Contains(worker.grant.Networks, network) {
+		if worker.ctx.Err() != nil || !slices.Contains(worker.grant.Capabilities, "commands") || !slices.Contains(worker.grant.Routes, route) || !slices.Contains(worker.grant.Networks, network) {
 			continue
 		}
 		for _, command := range worker.manifest.Commands {
 			if command.Name == name {
-				return id, command, true
+				return &CommandInvocation{ID: id, Definition: command, manager: m, worker: worker}, true
 			}
 		}
 	}
-	return "", sdk.Command{}, false
+	return nil, false
 }
-func (m *Manager) RunCommand(ctx context.Context, id string, data json.RawMessage) (json.RawMessage, error) {
+
+func (invocation *CommandInvocation) current() bool {
+	m := invocation.manager
 	m.mu.Lock()
-	worker := m.workers[id]
-	m.mu.Unlock()
-	if worker == nil {
-		return nil, fault.New("PLUGIN_DISABLED", "插件已停用")
+	defer m.mu.Unlock()
+	return !m.closed && m.workers[invocation.ID] == invocation.worker && invocation.worker.ctx.Err() == nil
+}
+
+// Run keeps the reply's context tied to the worker after onCommand returns.
+// It never holds manager locks while calling the host or a network adapter.
+func (invocation *CommandInvocation) Run(parent context.Context, data json.RawMessage, reply func(context.Context, sdk.Grant, json.RawMessage) error) error {
+	if !invocation.current() {
+		return fault.New("PLUGIN_DISABLED", "插件已停用或重新加载")
 	}
-	return worker.submit(ctx, "command", "", data)
+	ctx, cancel := context.WithCancel(parent)
+	stop := context.AfterFunc(invocation.worker.ctx, cancel)
+	defer func() { stop(); cancel() }()
+	result, err := invocation.worker.submit(ctx, "command", "", data)
+	if err != nil {
+		return err
+	}
+	if !invocation.current() {
+		return fault.New("PLUGIN_DISABLED", "插件已停用或重新加载")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return reply(ctx, invocation.worker.grant, result)
 }
 func (m *Manager) Provider(ctx context.Context, id, name string, data json.RawMessage) (json.RawMessage, error) {
 	m.mu.Lock()

@@ -23,6 +23,18 @@ connections:
     token: file:onebot.token
     account_id: '123456789'
     allow_insecure_remote: false
+# QQ 官方接入可替换上方连接，凭据内容是开发者后台 AppSecret：
+#  - id: official-bot
+#    type: qq.official
+#    enabled: true
+#    endpoint: ''                       # 自动选择官方 API，不填 OneBot WebSocket
+#    token: file:qq-app-secret
+#    account_id: '102000000'             # 开发者后台 AppID，不是机器人 QQ 号
+#    allow_insecure_remote: false
+#    options:
+#      sandbox: false
+#      intents: 33554432                 # GROUP_AND_C2C_EVENT；频道按 docs/qqofficial.md 添加
+#      shard: [0, 1]
 nodes:
   - id: survival
     network_id: main
@@ -48,6 +60,14 @@ routes:
     unbind_on_leave: false
     bot_prefix: '[游戏] '
     game_prefix: '[群聊] '
+# 对应官方群路由使用下列会话字段，connection_id 应指向 official-bot：
+# conversation:
+#   platform: qq.official                # 频道和频道私信使用 qq.channel
+#   scope: '102000000'                    # 与该连接 AppID 完全相同
+#   kind: group
+#   id: '填写事件中的group_openid'        # 不是群号；私聊用 author.id
+# 群/C2C 没有成员退群事件，请保持 unbind_on_leave: false。
+# 主动转发/通知/定时消息受平台授权与主动配额限制，不会借用最近消息伪装被动回复。
 commands: []
 # 定时任务默认关闭；配置与时点说明见 docs/tasks.md。
 tasks: []

@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ShitBot-Team/ShitBotUltra/internal/adapter/qqofficial"
 	"github.com/ShitBot-Team/ShitBotUltra/sdk/adapter"
 	"gopkg.in/yaml.v3"
 )
@@ -71,6 +73,9 @@ type Connection struct {
 	Token               string `yaml:"token" json:"token"`
 	AccountID           string `yaml:"account_id" json:"account_id"`
 	AllowInsecureRemote bool   `yaml:"allow_insecure_remote" json:"allow_insecure_remote"`
+	// Options contains protocol-specific, non-secret settings. Credentials must
+	// remain in Token as a secret reference and are never embedded here.
+	Options map[string]any `yaml:"options,omitempty" json:"options,omitempty"`
 }
 
 type Node struct {
@@ -216,6 +221,10 @@ func (c Config) Validate() error {
 			return fmt.Errorf("duplicate connection %s", conn.ID)
 		}
 		connections[conn.ID] = conn
+		options, err := json.Marshal(conn.Options)
+		if err != nil || len(options) > 16<<10 {
+			return fmt.Errorf("connection %s options must be a JSON-compatible object of at most 16 KiB", conn.ID)
+		}
 		if !conn.Enabled {
 			continue
 		}
@@ -232,6 +241,11 @@ func (c Config) Validate() error {
 			}
 			if !regexp.MustCompile(`^[1-9][0-9]{4,19}$`).MatchString(conn.AccountID) {
 				return fmt.Errorf("connection %s requires its numeric bot account_id", conn.ID)
+			}
+		}
+		if conn.Type == "qq.official" {
+			if err := qqofficial.ValidateConfig(adapter.Config{ID: conn.ID, AccountID: conn.AccountID, Endpoint: conn.Endpoint, Options: options}); err != nil {
+				return fmt.Errorf("connection %s: %w", conn.ID, err)
 			}
 		}
 	}
@@ -291,6 +305,16 @@ func (c Config) Validate() error {
 		}
 		if conn.Type == "onebot.v11" && (r.Conversation.Platform != "qq.numeric" || r.Conversation.Scope != "global" || (r.Conversation.Kind != "group" && r.Conversation.Kind != "private")) {
 			return fmt.Errorf("route %s has an unsupported OneBot conversation", r.ID)
+		}
+		if conn.Type == "qq.official" {
+			allowed := r.Conversation.Scope == conn.AccountID && ((r.Conversation.Platform == "qq.official" && (r.Conversation.Kind == "group" || r.Conversation.Kind == "private")) ||
+				(r.Conversation.Platform == "qq.channel" && (r.Conversation.Kind == "channel" || r.Conversation.Kind == "private")))
+			if !allowed {
+				return fmt.Errorf("route %s must use its QQ official application scope and a supported conversation kind", r.ID)
+			}
+			if r.UnbindOnLeave {
+				return fmt.Errorf("route %s cannot unbind on leave: QQ official does not expose member departures for a specific conversation", r.ID)
+			}
 		}
 		if len(r.NodeIDs) == 0 {
 			return fmt.Errorf("route %s needs at least one node", r.ID)

@@ -3,7 +3,6 @@ package bootstrap
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"time"
 
@@ -14,6 +13,12 @@ import (
 	"github.com/ShitBot-Team/ShitBotUltra/sdk/extension"
 	"github.com/ShitBot-Team/ShitBotUltra/sdk/render"
 )
+
+type botReplyContextKey struct{}
+type botReplyContext struct {
+	routeID   string
+	messageID string
+}
 
 func (e *Engine) ValidateGrant(manifest extension.Manifest, grant extension.Grant) error {
 	if len(grant.Networks) > 256 || len(grant.Nodes) > 256 || len(grant.Routes) > 1024 || len(grant.Capabilities) > 32 {
@@ -210,17 +215,12 @@ func (e *Engine) Call(ctx context.Context, manifest extension.Manifest, grant ex
 		if !slices.Contains(grant.Routes, request.RouteID) {
 			return nil, fault.New("FORBIDDEN", "插件没有目标会话的访问权限")
 		}
-		for i, segment := range request.Message.Segments {
-			if segment.Type == "image" && segment.ResourceID != "" {
-				if err := require("render.request"); err != nil {
-					return nil, err
-				}
-				_, image, err := e.Renderer.Resource(segment.ResourceID)
-				if err != nil {
-					return nil, err
-				}
-				request.Message.Segments[i].Data = image
-			}
+		if reply, ok := ctx.Value(botReplyContextKey{}).(botReplyContext); ok && reply.routeID == request.RouteID && request.Message.ReplyTo == "" {
+			request.Message.ReplyTo = reply.messageID
+		}
+		message, err := e.resolvePluginMessage(grant, request.Message)
+		if err != nil {
+			return nil, err
 		}
 		for _, route := range e.Config.Routes {
 			if route.ID == request.RouteID {
@@ -228,11 +228,8 @@ func (e *Engine) Call(ctx context.Context, manifest extension.Manifest, grant ex
 				if connection == nil {
 					return nil, fault.New("NODE_OFFLINE", "机器人连接不可用")
 				}
-				receipt, err := connection.Send(ctx, route.Conversation, request.Message)
-				if errors.Is(err, adapter.ErrUnknownResult) {
-					return nil, fault.New("RESULT_UNKNOWN", "消息发送结果未知")
-				}
-				return encode(receipt, err)
+				receipt, err := connection.Send(ctx, route.Conversation, message)
+				return encode(receipt, adapterError(err))
 			}
 		}
 		return nil, fault.New("NOT_FOUND", "路由不存在")
@@ -267,14 +264,47 @@ func (e *Engine) Call(ctx context.Context, manifest extension.Manifest, grant ex
 	}
 }
 
+// Returning a message from onCommand and calling messages.send use the same
+// resource resolution and limits. Resource IDs are Core-managed rendered bytes,
+// not URLs that a platform API can dereference itself.
+func (e *Engine) resolvePluginMessage(grant extension.Grant, message adapter.Message) (adapter.Message, error) {
+	if len(message.Segments) == 0 || len(message.Segments) > 64 {
+		return adapter.Message{}, fault.New("INVALID_INPUT", "插件消息须包含 1 至 64 个消息段")
+	}
+	message.Segments = append([]adapter.Segment(nil), message.Segments...)
+	mediaBytes := 0
+	for i := range message.Segments {
+		segment := &message.Segments[i]
+		if segment.Type != "image" {
+			continue
+		}
+		if segment.ResourceID != "" {
+			if !slices.Contains(grant.Capabilities, "render.request") {
+				return adapter.Message{}, fault.New("FORBIDDEN", "插件没有读取渲染资源的权限")
+			}
+			_, image, err := e.Renderer.Resource(segment.ResourceID)
+			if err != nil {
+				return adapter.Message{}, err
+			}
+			segment.Data = image
+		}
+		mediaBytes += len(segment.Data)
+		if mediaBytes > 16<<20 {
+			return adapter.Message{}, fault.New("INVALID_INPUT", "插件消息的图片总大小超过 16 MiB")
+		}
+	}
+	return message, nil
+}
+
 // Commands supplied by plugins go through the same route, role, binding,
 // argument and cooldown checks as configured game commands.
 func (e *Engine) pluginCommand(ctx context.Context, event adapter.Event, route config.Route, network string, args []string) bool {
-	id, definition, found := e.Plugins.Command(args[0], route.ID, network)
+	invocation, found := e.Plugins.Command(args[0], route.ID, network)
 	if !found {
 		return false
 	}
-	reply := func(message string) { e.send(ctx, route, adapter.Text(message)) }
+	id, definition := invocation.ID, invocation.Definition
+	reply := func(message string) { e.reply(ctx, route, event.ReplyID(), adapter.Text(message)) }
 	playerName := ""
 	if definition.RequireBinding {
 		records, err := e.Bindings.List(ctx, network, &event.Sender.Identity, 2, 0)
@@ -293,25 +323,30 @@ func (e *Engine) pluginCommand(ctx context.Context, event adapter.Event, route c
 		reply(fault.Public(err).Message)
 		return true
 	}
-	input, _ := json.Marshal(map[string]any{"name": definition.Name, "arguments": args[1:], "actor": event.Sender, "player_name": playerName, "route_id": route.ID, "network_id": network})
-	data, err := e.Plugins.RunCommand(ctx, id, input)
+	input, _ := json.Marshal(map[string]any{"name": definition.Name, "arguments": args[1:], "actor": event.Sender, "player_name": playerName, "route_id": route.ID, "network_id": network, "message_id": event.ReplyID()})
+	err := invocation.Run(ctx, input, func(replyCtx context.Context, grant extension.Grant, data json.RawMessage) error {
+		if string(data) == "null" {
+			return nil
+		}
+		var text string
+		if json.Unmarshal(data, &text) == nil {
+			e.reply(replyCtx, route, event.ReplyID(), adapter.Text(text))
+			return nil
+		}
+		var message adapter.Message
+		if json.Unmarshal(data, &message) != nil {
+			return fault.New("INVALID_INPUT", "插件返回了无效消息")
+		}
+		message, err := e.resolvePluginMessage(grant, message)
+		if err != nil {
+			return err
+		}
+		e.reply(replyCtx, route, event.ReplyID(), message)
+		return nil
+	})
 	if err != nil {
 		reply(fault.Public(err).Message)
 		return true
 	}
-	if string(data) == "null" {
-		return true
-	}
-	var text string
-	if json.Unmarshal(data, &text) == nil {
-		reply(text)
-		return true
-	}
-	var message adapter.Message
-	if json.Unmarshal(data, &message) != nil {
-		reply("插件返回了无效消息。")
-		return true
-	}
-	e.send(ctx, route, message)
 	return true
 }

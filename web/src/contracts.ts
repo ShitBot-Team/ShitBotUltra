@@ -12,13 +12,15 @@ export interface ErrorResponse { error: { code: string; message: string } }
 export type NodeAction = 'chat.send' | 'player.kick' | 'command.execute' | 'inventory.read' | 'tps.read' | 'permission.check' | 'placeholder.resolve';
 export interface BotConnectionConfig {
   id: string; type: string; enabled: boolean; endpoint: string; token: string;
-  account_id: string; allow_insecure_remote: boolean;
+  account_id: string; allow_insecure_remote: boolean; options?: Record<string, unknown>;
 }
 export interface GameNodeConfig {
   id: string; network_id: string; server_id: string; token: string;
   identity_mode: Player['identity_mode']; session_authority: boolean; login_gate: boolean; actions: NodeAction[];
 }
 export interface Conversation extends Identity { kind: 'private' | 'group' | 'channel' | 'thread' }
+export interface ObservedConversation { connection_id: string; conversation: Conversation; last_seen_at: string }
+export interface QQOfficialOptions { sandbox?: boolean; intents?: number; shard?: [number, number] }
 export interface MessageRouteConfig {
   id: string; connection_id: string; conversation: Conversation; node_ids: string[];
   to_game: boolean; to_bot: boolean; commands: boolean; notifications: boolean;

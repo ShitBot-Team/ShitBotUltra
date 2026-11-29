@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"reflect"
@@ -31,6 +32,24 @@ func (h *Handler) settingsDocument(doc config.Document) (settingsDocument, error
 func normalizedSettings(cfg config.Config) config.Config {
 	cfg.HTTP.AllowedHosts = append([]string{}, cfg.HTTP.AllowedHosts...)
 	cfg.Connections = append([]config.Connection{}, cfg.Connections...)
+	for i := range cfg.Connections {
+		// JSON form submissions and YAML use different concrete number types.
+		// Compare a canonical JSON representation without mutating the running
+		// connection's protocol settings.
+		if len(cfg.Connections[i].Options) == 0 {
+			cfg.Connections[i].Options = nil
+			continue
+		}
+		data, err := json.Marshal(cfg.Connections[i].Options)
+		if err == nil {
+			var normalized map[string]any
+			decoder := json.NewDecoder(bytes.NewReader(data))
+			decoder.UseNumber()
+			if decoder.Decode(&normalized) == nil {
+				cfg.Connections[i].Options = normalized
+			}
+		}
+	}
 	cfg.Nodes = append([]config.Node{}, cfg.Nodes...)
 	for i := range cfg.Nodes {
 		cfg.Nodes[i].Actions = append([]string{}, cfg.Nodes[i].Actions...)

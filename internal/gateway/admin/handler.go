@@ -32,6 +32,7 @@ func New(engine *bootstrap.Engine, status func() any, listenAddress string) *Han
 	}
 	h.mux.HandleFunc("GET /api/v1/status", func(w http.ResponseWriter, r *http.Request) { respond(w, http.StatusOK, h.status()) })
 	h.mux.HandleFunc("GET /api/v1/dashboard", h.dashboard)
+	h.mux.HandleFunc("GET /api/v1/conversations", h.conversations)
 	h.mux.HandleFunc("GET /api/v1/connections", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, http.StatusOK, map[string]any{"nodes": engine.Hub.Status(), "adapters": engine.AdapterStatus()})
 	})

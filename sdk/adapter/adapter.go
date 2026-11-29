@@ -73,7 +73,9 @@ type Segment struct {
 
 type Message struct {
 	Segments []Segment `json:"segments"`
-	ReplyTo  string    `json:"reply_to,omitempty"`
+	// ReplyTo is the incoming platform message ID authorizing this reply. Empty
+	// means an active send; adapters must not silently substitute a recent ID.
+	ReplyTo string `json:"reply_to,omitempty"`
 }
 
 func Text(text string) Message { return Message{Segments: []Segment{{Type: "text", Text: text}}} }
@@ -95,13 +97,23 @@ type Actor struct {
 }
 
 type Event struct {
-	ConnectionID string       `json:"connection_id"`
-	ID           string       `json:"id"`
+	ConnectionID string `json:"connection_id"`
+	ID           string `json:"id"`
+	// MessageID preserves the platform's original reply identifier when ID also
+	// includes a submessage discriminator for event deduplication.
+	MessageID    string       `json:"message_id,omitempty"`
 	Type         string       `json:"type"` // message, member.joined or member.left
 	Conversation Conversation `json:"conversation"`
 	Sender       Actor        `json:"sender"`
 	Message      Message      `json:"message"`
 	OccurredAt   time.Time    `json:"occurred_at"`
+}
+
+func (e Event) ReplyID() string {
+	if e.MessageID != "" {
+		return e.MessageID
+	}
+	return e.ID
 }
 
 type Status struct {

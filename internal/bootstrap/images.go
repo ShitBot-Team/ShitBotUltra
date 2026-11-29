@@ -82,7 +82,7 @@ func (e *Engine) registerDataProviders() error {
 	return nil
 }
 
-func (e *Engine) sendImage(ctx context.Context, route config.Route, template string, value any) bool {
+func (e *Engine) sendImage(ctx context.Context, route config.Route, replyTo, template string, value any) bool {
 	if !e.Renderer.Enabled() {
 		return false
 	}
@@ -112,9 +112,9 @@ func (e *Engine) sendImage(ctx context.Context, route config.Route, template str
 	if instance == nil {
 		return false
 	}
-	_, err = instance.Send(imageCtx, route.Conversation, adapter.Message{Segments: []adapter.Segment{{Type: "image", Data: image}}})
+	_, err = instance.Send(imageCtx, route.Conversation, adapter.Message{ReplyTo: replyTo, Segments: []adapter.Segment{{Type: "image", Data: image}}})
 	if err != nil {
-		e.Events.Publish("delivery.failed", map[string]string{"connection_id": route.ConnectionID})
+		e.Events.Publish("delivery.failed", map[string]string{"connection_id": route.ConnectionID, "error_code": fault.Public(adapterError(err)).Code})
 		// A timeout can follow successful delivery. Do not send a second message
 		// when the adapter cannot establish the result of the first send.
 		return errors.Is(err, adapter.ErrUnknownResult)
@@ -123,7 +123,7 @@ func (e *Engine) sendImage(ctx context.Context, route config.Route, template str
 }
 
 func (e *Engine) imageCommand(ctx context.Context, event adapter.Event, route config.Route, network string, args []string) bool {
-	reply := func(text string) { e.send(ctx, route, adapter.Text(text)) }
+	reply := func(text string) { e.reply(ctx, route, event.ReplyID(), adapter.Text(text)) }
 	switch args[0] {
 	case "tps":
 		if len(args) != 1 {
@@ -131,7 +131,7 @@ func (e *Engine) imageCommand(ctx context.Context, event adapter.Event, route co
 			return true
 		}
 		servers := e.Performance(ctx, route.NodeIDs)
-		if e.sendImage(ctx, route, e.Config.Rendering.PerformanceTemplate, map[string]any{"servers": servers, "updated_at": time.Now().UTC()}) {
+		if e.sendImage(ctx, route, event.ReplyID(), e.Config.Rendering.PerformanceTemplate, map[string]any{"servers": servers, "updated_at": time.Now().UTC()}) {
 			return true
 		}
 		lines := []string{"Minecraft 服务器 TPS："}
@@ -174,7 +174,7 @@ func (e *Engine) imageCommand(ctx context.Context, event adapter.Event, route co
 				reply(fault.Public(err).Message)
 				return true
 			}
-			if !e.sendImage(ctx, route, e.Config.Rendering.ProfileTemplate, profile) {
+			if !e.sendImage(ctx, route, event.ReplyID(), e.Config.Rendering.ProfileTemplate, profile) {
 				state := "离线"
 				if profile.Online {
 					state = "在线"
@@ -216,7 +216,7 @@ func (e *Engine) imageCommand(ctx context.Context, event adapter.Event, route co
 			reply("没有可用的背包快照。")
 			return true
 		}
-		if !e.sendImage(ctx, route, e.Config.Rendering.InventoryTemplate, *saved) {
+		if !e.sendImage(ctx, route, event.ReplyID(), e.Config.Rendering.InventoryTemplate, *saved) {
 			reply("已保存 " + name + " 的背包快照，采集时间：" + saved.CapturedAt.Format(time.RFC3339) + "；当前图片渲染不可用。")
 		}
 		return true
