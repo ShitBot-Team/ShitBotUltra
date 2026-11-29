@@ -13,3 +13,30 @@
 /config.yaml
 /web/node_modules/
 /internal/webui/optimized/dist/
+.idea
+bin
+*.launch
+.settings
+.metadata
+.classpath
+.project
+
+# idea
+out
+*.ipr
+*.iws
+*.iml
+.idea
+
+# other
+eclipse
+run
+
+lib/
+target/
+.flattened-pom.xml
+.DS_Store
+
+# release signing private keys
+*.private.pem
+update-private-key.pem
