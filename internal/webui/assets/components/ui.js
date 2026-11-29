@@ -1,5 +1,6 @@
 import { h } from '../shared/vue.js';
 import { json } from '../shared/format.js';
+import { icon } from './icon.js';
 
 export const help = text => h('p', { class: 'muted' }, text);
 
@@ -16,7 +17,26 @@ export const pre = value => h('pre', { class: 'output' }, typeof value === 'stri
 
 export const badge = (label, tone = '') => h('span', { class: ['badge', tone] }, label);
 
-export const empty = (title, text) => h('div', { class: 'empty-state' }, [h('strong', title), help(text)]);
+export const empty = (title, text, action) => h('div', { class: 'empty-state' }, [
+  h('span', { class: 'empty-state-icon' }, icon('box')),
+  h('strong', title),
+  text ? help(text) : null,
+  action || null
+]);
+
+const statuses = {
+  running: ['运行中', 'success'], connected: ['已连接', 'success'], online: ['在线', 'success'],
+  ready: ['已就绪', 'success'], enabled: ['已启用', 'success'],
+  starting: ['启动中', 'warning'], connecting: ['连接中', 'warning'], reconnecting: ['重连中', 'warning'],
+  stopping: ['停止中', 'warning'], failed: ['异常', 'danger'], error: ['异常', 'danger'],
+  stopped: ['已停止', ''], offline: ['离线', ''], disconnected: ['已断开', ''], disabled: ['已停用', ''],
+  new: ['等待启动', '']
+};
+
+export const statusBadge = value => {
+  const [label, tone] = statuses[value] || [value || '未知状态', ''];
+  return badge(label, tone);
+};
 
 export function field(label, value, change, options = {}) {
   return h(
@@ -31,10 +51,17 @@ export function field(label, value, change, options = {}) {
           value,
           placeholder: options.placeholder || '',
           readonly: !!options.readonly,
+          disabled: !!options.disabled,
+          required: !!options.required,
+          id: options.id,
+          autofocus: !!options.autofocus,
+          maxlength: options.maxLength,
+          inputmode: options.inputMode,
+          pattern: options.pattern,
           min: options.min,
           max: options.max,
           step: options.step,
-          autocomplete: options.type === 'password' ? 'new-password' : 'off',
+          autocomplete: options.autocomplete || (options.type === 'password' ? 'new-password' : 'off'),
           onInput: event => change(options.type === 'number' ? (event.target.value === '' ? '' : Number(event.target.value)) : event.target.value)
         }
       ),
@@ -69,7 +96,7 @@ export function select(label, value, items, change, placeholder = '请选择') {
         [
           h('option', { value: '' }, placeholder),
           ...items.map(item => h('option', {
-          key: item.value ?? item.id, value: item.value ?? item.id
+          key: item.value ?? item.id, value: item.value ?? item.id, disabled: !!item.disabled
           }, item.label ?? item.id))
         ]
       )
@@ -111,7 +138,7 @@ export function choices(label, values, items, change) {
   );
 }
 
-export function table(headers, rows, noData = '暂无记录') {
+export function table(headers, rows, noData = '暂无记录', options = {}) {
   return h(
     'div',
     { class: 'table-wrap' },
@@ -122,7 +149,7 @@ export function table(headers, rows, noData = '暂无记录') {
           h('thead', [h('tr', headers.map(label => h('th', { scope: 'col' }, label)))]),
           h(
             'tbody',
-            rows.length ? rows.map((cells, index) => h('tr', { key: index }, cells.map(value => h('td', value ?? '—'))))
+            rows.length ? rows.map((cells, index) => h('tr', { key: options.rowKeys?.[index] ?? index, class: options.rowClass?.(index) }, cells.map(value => h('td', value ?? '—'))))
             : [h('tr', [h('td', { colspan: headers.length, class: 'empty' }, noData)])]
           )
         ]

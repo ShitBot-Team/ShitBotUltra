@@ -19,6 +19,17 @@ const paths = {
   menu: 'M3 6h18 M3 12h18 M3 18h18',
   search: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14 M15 15l6 6',
   sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 1v3 M12 20v3 M1 12h3 M20 12h3 M4 4l2 2 M18 18l2 2 M4 20l2-2 M18 6l2-2',
+  moon: 'M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11z',
+  chevron: 'M9 5l7 7-7 7',
+  collapse: 'M3 4h18v16H3z M9 4v16 M16 9l-3 3 3 3',
+  expand: 'M3 4h18v16H3z M9 4v16 M13 9l3 3-3 3',
+  refresh: 'M20 7v5h-5 M4 17v-5h5 M5.5 8a7 7 0 0 1 12-3L20 8 M4 16l2.5 3A7 7 0 0 0 18.5 16',
+  arrow: 'M5 12h14 M13 6l6 6-6 6',
+  check: 'M5 12l4 4L19 6',
+  shield: 'M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6z M8 12l3 3 5-6',
+  logout: 'M10 3H4v18h6 M9 12h12 M16 7l5 5-5 5',
+  close: 'M6 6l12 12 M18 6 6 18',
+  add: 'M12 5v14 M5 12h14',
 };
 
 export function icon(name) {
