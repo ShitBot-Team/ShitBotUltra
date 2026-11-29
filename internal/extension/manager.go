@@ -187,6 +187,12 @@ func (m *Manager) install(stage *packagefs.Stage) (Plugin, error) {
 			return plugin, nil
 		}
 		if version.Manifest.Version == manifest.Version {
+			// A package imported before digest framing changed still has its
+			// original revision. Compare actual content before reporting a clash.
+			current, err := packagefs.Hash(filepath.Join(m.dir, manifest.ID, version.Revision))
+			if err == nil && current == stage.Digest {
+				return plugin, nil
+			}
 			return Plugin{}, fault.New("REVISION_CONFLICT", "同一插件版本含不同内容，请修改版本号")
 		}
 	}
@@ -335,8 +341,8 @@ func (m *Manager) Enable(ctx context.Context, id, version, revision string, gran
 		return plugin, fault.New("INVALID_INPUT", "插件配置不符合 schema")
 	}
 	root := filepath.Join(m.dir, id, version)
-	hash, err := packagefs.Hash(root)
-	if err != nil || hash != version {
+	matches, err := packagefs.MatchesDigest(root, version)
+	if err != nil || !matches {
 		return plugin, fault.New("REVISION_CONFLICT", "插件文件已变化，请重新导入")
 	}
 	entry, err := packagefs.Entry(root, manifest.Entry)

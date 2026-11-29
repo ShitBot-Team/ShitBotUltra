@@ -146,6 +146,12 @@ func (c *Catalog) install(stage *packagefs.Stage, builtin bool, expected string)
 			return state, nil
 		}
 		if expected == "" && version.Manifest.Version == manifest.Version {
+			// Preserve idempotent builtin seeding and imports for catalogs whose
+			// installed revisions were created with the original digest format.
+			current, err := packagefs.Hash(filepath.Join(c.dir, manifest.ID, version.Revision))
+			if err == nil && current == stage.Digest {
+				return state, nil
+			}
 			return Template{}, fault.New("REVISION_CONFLICT", "相同模板版本包含不同内容，请先修改版本号")
 		}
 	}
@@ -224,8 +230,8 @@ func (c *Catalog) Publish(id, digest, revision string) (Template, error) {
 		return Template{}, fault.New("NOT_FOUND", "模板版本不存在")
 	}
 	dir := filepath.Join(c.dir, id, digest)
-	current, err := packagefs.Hash(dir)
-	if err != nil || current != digest {
+	matches, err := packagefs.MatchesDigest(dir, digest)
+	if err != nil || !matches {
 		return Template{}, fault.New("REVISION_CONFLICT", "模板文件已被外部修改，请重新导入")
 	}
 	state.Published = digest
@@ -251,8 +257,8 @@ func (c *Catalog) Resolve(id, digest string) (string, Version, error) {
 	for _, version := range state.Versions {
 		if version.Revision == digest {
 			dir := filepath.Join(c.dir, id, digest)
-			hash, err := packagefs.Hash(dir)
-			if err != nil || hash != digest {
+			matches, err := packagefs.MatchesDigest(dir, digest)
+			if err != nil || !matches {
 				return "", Version{}, fault.New("REVISION_CONFLICT", "模板文件与已导入摘要不一致")
 			}
 			return dir, version, nil

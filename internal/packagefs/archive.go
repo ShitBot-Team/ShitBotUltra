@@ -6,6 +6,7 @@ import (
 	"archive/zip"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -265,13 +266,36 @@ func CopyDirectory(ctx context.Context, base, source string) (*Stage, error) {
 	return stage, nil
 }
 
+// Hash frames each path and content length separately. Delimiter-only framing
+// is ambiguous when a binary asset contains the same delimiter and path bytes.
 func Hash(dir string) (string, error) {
+	return hashPackage(dir, false)
+}
+
+// MatchesDigest keeps previously installed packages readable after the framing
+// change. New imports and edited drafts always receive the current Hash digest.
+func MatchesDigest(dir, expected string) (bool, error) {
+	if !ValidDigest(expected) {
+		return false, errors.New("invalid package digest")
+	}
+	current, err := Hash(dir)
+	if err != nil || current == expected {
+		return current == expected, err
+	}
+	legacy, err := hashPackage(dir, true)
+	return legacy == expected, err
+}
+
+func hashPackage(dir string, legacy bool) (string, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return "", err
 	}
 	defer root.Close()
 	hash := sha256.New()
+	if !legacy {
+		_, _ = hash.Write([]byte("ShitBotUltra package digest v2\x00"))
+	}
 	count := 0
 	seen := map[string]bool{}
 	var total int64
@@ -301,7 +325,15 @@ func Hash(dir string) (string, error) {
 		if total > MaxArchiveBytes {
 			return errors.New("installed package exceeds limit")
 		}
-		_, _ = io.WriteString(hash, name+"\x00")
+		if legacy {
+			_, _ = io.WriteString(hash, name+"\x00")
+		} else {
+			// Hash writers cannot fail. Fixed-width lengths make the encoding
+			// unambiguous even for arbitrary binary template assets.
+			_ = binary.Write(hash, binary.BigEndian, uint64(len(name)))
+			_, _ = io.WriteString(hash, name)
+			_ = binary.Write(hash, binary.BigEndian, uint64(info.Size()))
+		}
 		f, err := root.Open(name)
 		if err != nil {
 			return err
@@ -317,7 +349,9 @@ func Hash(dir string) (string, error) {
 		if copied != info.Size() {
 			return errors.New("package changed during hashing")
 		}
-		_, _ = hash.Write([]byte{0})
+		if legacy {
+			_, _ = hash.Write([]byte{0})
+		}
 		return nil
 	})
 	if err != nil {
