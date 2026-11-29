@@ -11,6 +11,7 @@ import (
 
 	"github.com/ShitBot-Team/ShitBotUltra/internal/config"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/fault"
+	"github.com/ShitBot-Team/ShitBotUltra/internal/packagefs"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/securefs"
 )
 
@@ -71,8 +72,8 @@ func (h *Handler) createSecret(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`).MatchString(body.Name) {
-		writeError(w, fault.New("INVALID_INPUT", "凭据文件名无效"))
+	if !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`).MatchString(body.Name) || !packagefs.SafePath(body.Name) {
+		writeError(w, fault.New("INVALID_INPUT", "凭据文件名无效，不能使用系统保留名称或以点结尾"))
 		return
 	}
 	// Match the normalization used when the credential is read on startup, so

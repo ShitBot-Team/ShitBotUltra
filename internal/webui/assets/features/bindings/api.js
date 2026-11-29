@@ -7,5 +7,6 @@ export function featureAPI(signal) {
     list: (network, offset) => call('bindings?network_id='+esc(network)+'&limit=100&offset='+offset),
     add: body => call('bindings',{method:'POST',body}),
     remove: (network, name) => call('bindings/'+esc(network)+'/'+esc(name),{method:'DELETE'}),
+    connections: () => call('config/sections'),
   };
 }

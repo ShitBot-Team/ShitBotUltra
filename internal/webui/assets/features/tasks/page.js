@@ -10,7 +10,7 @@ const controlCharacters = /[\x00-\x1f\x7f-\x9f]/;
 const idPattern = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
 
 const actionOptions = [
-  { id: 'bot.message', label: '机器人群消息' },
+  { id: 'bot.message', label: '机器人会话消息' },
   { id: 'chat.send', label: '发送游戏消息' },
   { id: 'command.execute', label: '执行游戏控制台命令' }
 ];
@@ -76,7 +76,8 @@ export default definePage(context => {
     selectedIndex: -1,
     pendingRunID: '',
     acknowledgedUnknownRunID: '',
-    selectedRun: null
+    selectedRun: null,
+    search: ''
   });
 
   const config = () => settings.state.config || {};
@@ -284,6 +285,8 @@ export default definePage(context => {
     const index = state.selectedIndex;
     const schedule = task.schedule;
     const action = task.action;
+    const targetRoute = action.kind === 'bot.message' ? routes().find(item => item.id === action.route_id) : null;
+    const targetConnection = targetRoute ? (config().connections || []).find(item => item.id === targetRoute.connection_id) : null;
     const targetOptions = action.kind === 'bot.message'
       ? routes().map(item => ({ id: item.id, label: item.id + ' · ' + (item.connection_id || '') }))
       : nodes().filter(item => (item.actions || []).includes(action.kind)).map(item => ({ id: item.id, label: item.id + ' · ' + (item.server_id || item.id) }));
@@ -309,6 +312,7 @@ export default definePage(context => {
         else action.node_id = value;
       }),
       targetOptions.length ? null : help(action.kind === 'bot.message' ? '当前没有可选路由，请先创建机器人连接和消息路由。' : '当前没有允许该动作的节点，请先在服务器管理中配置节点动作权限。'),
+      targetConnection?.type === 'qq.official' ? help('QQ 官方定时消息属于主动发送，不使用最近一条用户消息作为回复凭据。请先确认此应用对该会话的主动发送权限与配额；受平台限制时，执行记录会报告失败。') : null,
       area('动作正文', action.text, value => action.text = value, 4),
       help(`正文 ${encoder.encode(action.text || '').length}/2000 UTF-8 字节。不能包含换行或其他控制字符；command.execute 不能以 / 开头。`),
       row([
@@ -380,13 +384,22 @@ export default definePage(context => {
         help('任务保存在 config.yaml。一个任务只执行一个目标的一个动作，不调用 Shell、不展开变量。'),
         configToolbar(),
         row([view.button('新增任务', addTask, { primary: true, disabled: draft().length >= 128 })]),
-        draft().length ? table(['ID', '名称', '启用', '调度', '动作'], draft().map(task => [
+        row([
+          badge(`${draft().length} 个任务`),
+          badge(`${draft().filter(task => task.enabled).length} 个启用`, 'success')
+        ]),
+        draft().length ? field('搜索任务', state.search, value => state.search = value, { placeholder: '按名称、ID 或动作搜索' }) : null,
+        draft().length ? table(['ID', '名称', '启用', '调度', '动作', '操作'], draft().map((task, index) => ({ task, index })).filter(({ task }) => {
+          const query = state.search.trim().toLocaleLowerCase();
+          return !query || [task.id, task.name, actionLabel(task.action)].join(' ').toLocaleLowerCase().includes(query);
+        }).map(({ task, index }) => [
           task.id,
           task.name,
           badge(task.enabled ? '启用' : '禁用', task.enabled ? 'success' : ''),
           scheduleLabel(task.schedule),
-          actionLabel(task.action)
-        ])) : empty('还没有任务', '新建后可设置固定间隔或每日时间。'),
+          actionLabel(task.action),
+          view.button(state.selectedIndex === index ? '正在编辑' : '编辑', () => state.selectedIndex = index)
+        ]), '没有符合搜索条件的任务') : empty('还没有任务', '新建后可设置固定间隔或每日时间。'),
         select('选择编辑任务', state.selectedIndex < 0 ? '' : String(state.selectedIndex), draft().map((task, index) => ({ value: String(index), label: `${task.name} (${task.id})` })), value => state.selectedIndex = value === '' ? -1 : Number(value)),
         taskEditor()
       ]),

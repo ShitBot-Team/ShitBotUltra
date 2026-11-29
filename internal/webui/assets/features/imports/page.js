@@ -1,6 +1,6 @@
 import { h, reactive } from '../../shared/vue.js';
-import { json, date, downloadJSON } from '../../shared/format.js';
-import { help, row, grid, section, field, select, check, table } from '../../components/ui.js';
+import { date, downloadJSON } from '../../shared/format.js';
+import { help, row, grid, section, field, select, check, table, badge, empty } from '../../components/ui.js';
 import { definePage, usePage } from '../../composables/page.js';
 import { featureAPI } from './api.js';
 
@@ -8,7 +8,6 @@ export default definePage(context => {
   const view = usePage(context);
   const { button, upload, pager, notify } = view;
   const api = featureAPI(view.signal);
-  const network = view.network;
   const s = reactive({
     get network() {
       return context.state.network;
@@ -49,6 +48,10 @@ export default definePage(context => {
     const report=s.report;
     const rows=(report?.rows||[]).filter(item=>s.reportFilter==='all'||item.status===s.reportFilter);
     const current=report&&s.reportFingerprint===JSON.stringify(importRequest());
+    const expired=report&&!report.committed_at&&new Date(report.expires_at).getTime()<=Date.now();
+    const selected=s.sources.filter(item=>item.selected);
+    const validSources=selected.length>0&&selected.length<=8&&selected.every(item=>s.networks.some(network=>network.id===item.network_id));
+    const statuses={all:'全部记录',add:'准备新增',duplicate:'重复记录',conflict:'冲突记录',excluded:'已排除'};
     return [
       section(
         '导入源文件',
@@ -61,14 +64,17 @@ export default definePage(context => {
             true,
             async files=>{
               if(files.length + s.sources.filter(item=>item.selected).length > 8)throw new Error('一次最多选择 8 个导入源，请先取消不需要的源文件。');
+              for(const file of files)if(file.size>64*1024*1024)throw new Error(file.name+' 超过 64 MiB');
               for(const file of files){
-                if(file.size>64*1024*1024)throw new Error(file.name+' 超过 64 MiB');
                 const item=await api.upload(file);
-                s.sources.push({...item,label:file.name,network_id:s.network,selected:true});
+                const existing=s.sources.find(source=>source.id===item.id);
+                if(existing){existing.label=file.name;existing.selected=true;}
+                else s.sources.push({...item,label:file.name,network_id:s.network,selected:true});
               }
               notify('源文件已上传，请选择目标网络并生成预览。');
             }
           ),
+          !s.sources.length?empty('还没有导入源','上传一个或多个 SQLite 一致性副本，再为每个源选择目标游戏网络。'):null,
           table(
             ['选择','源文件','大小','目标网络','操作'],
             s.sources.map(item=>[
@@ -92,18 +98,20 @@ export default definePage(context => {
             button(
               '生成 / 更新预览',
               async()=>{
+                if(!validSources)throw new Error('请选择 1–8 个源文件，并为每个文件选择有效目标网络');
                 const request=importRequest();
                 s.report=await api.preview(request);
                 s.reportFingerprint=JSON.stringify(request);
                 s.reportPage=0;
                 s.reportID=s.report.id;
               },
-              {primary:true,disabled:!s.sources.some(item=>item.selected)}
+              {primary:true,disabled:!validSources}
             ),
             button('清空排除选择',()=>{
               s.excluded.clear();
-            })
-          ])
+            },{disabled:!s.excluded.size})
+          ]),
+          selected.length&&!validSources?help('每个选中的源文件都需要目标网络。新增网络需重启 Core 后才可用于数据导入。'):null
         ]
       ),
       section(
@@ -112,10 +120,11 @@ export default definePage(context => {
           grid([field('任务 ID',s.reportID,value=>s.reportID=value)]),
           row([
             button('读取报告',async()=>{
+              if(!s.reportID.trim())throw new Error('请填写任务 ID');
               s.report=await api.report(s.reportID);
               s.reportFingerprint='';
               s.reportPage=0;
-            }),
+            },{disabled:!s.reportID.trim()}),
             button('下载报告',()=>downloadJSON('import-'+report.id+'.json',report),{disabled:!report})
           ]),
           report?h(
@@ -125,7 +134,14 @@ export default definePage(context => {
               help(report.committed_at?'已提交：'+date(report.committed_at)+' · 备份：'+report.backup:'预览有效期：'+date(report.expires_at)),
               ...(report.errors||[]).map(error=>h('p',{class:'notice error'},error)),
               !current&&!report.committed_at?help('源文件、范围或排除项已变化，请重新生成预览后提交。'):null,
-              select('记录状态',s.reportFilter,['all','add','duplicate','conflict','excluded'].map(id=>({id})),value=>{
+              expired?help('此预览已过期，请重新生成预览后提交。'):null,
+              row([
+                button('排除本报告中的冲突项',()=>{
+                  for(const item of report.rows||[])if(item.status==='conflict')s.excluded.add(item.id);
+                  notify('冲突项已选为排除，请重新生成预览检查结果。');
+                },{disabled:!!report.committed_at||!report.conflicts})
+              ]),
+              select('记录状态',s.reportFilter,Object.entries(statuses).map(([value,label])=>({value,label})),value=>{
                 s.reportFilter=value;
                 s.reportPage=0;
               }),
@@ -136,7 +152,7 @@ export default definePage(context => {
                     if(value)s.excluded.add(item.id);else s.excluded.delete(item.id);
                   },!!report.committed_at),
                   item.record.player.name,
-                  item.status,
+                  badge(statuses[item.status]||item.status,item.status==='conflict'?'danger':item.status==='add'?'success':''),
                   item.reason||'—',
                   item.sources.join(', ')
                 ])
@@ -148,11 +164,12 @@ export default definePage(context => {
                 button(
                   '提交此预览',
                   async()=>{
+                    if(new Date(report.expires_at).getTime()<=Date.now())throw new Error('预览已过期，请重新生成');
                     if(!confirm('确认按当前预览新增 '+report.added+' 条记录？Core 会先备份目标数据库。'))return;
                     s.report=await api.commit(report.id);
                     notify('导入已提交，报告包含备份位置。');
                   },
-                  {primary:true,disabled:!current||!report.ready||!!report.committed_at}
+                  {primary:true,disabled:!current||!report.ready||!!report.committed_at||expired}
                 ),
                 button(
                   '撤销此导入',
