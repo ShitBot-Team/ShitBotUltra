@@ -177,7 +177,9 @@ func (r *Runtime) Run(parent context.Context) (runErr error) {
 	mux := http.NewServeMux()
 	mux.Handle("/bridge/v1", engine.Hub)
 	management := admin.New(engine, func() any { return r.Status() }, address)
-	mux.Handle("/api/", management)
+	// Browser modules live under /api/ (for example /api/client.js). Only the
+	// versioned management API requires a Bearer credential.
+	mux.Handle("/api/v1/", management)
 	mux.Handle("/", management.Pages())
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
 	defer server.Close()
