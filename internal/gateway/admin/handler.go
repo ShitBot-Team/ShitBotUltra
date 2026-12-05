@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/ShitBot-Team/ShitBotUltra/internal/bootstrap"
+	"github.com/ShitBot-Team/ShitBotUltra/internal/config"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/fault"
+	"github.com/ShitBot-Team/ShitBotUltra/internal/securefs"
 )
 
 type Handler struct {
@@ -40,6 +42,7 @@ func New(engine *bootstrap.Engine, status func() any, listenAddress string) *Han
 	h.mux.HandleFunc("GET /api/v1/config", h.getConfig)
 	h.mux.HandleFunc("PUT /api/v1/config", h.saveConfig)
 	h.mux.HandleFunc("POST /api/v1/config/validate", h.validateConfig)
+	h.mux.HandleFunc("PUT /api/v1/admin-token", h.changeAdminToken)
 	h.mux.HandleFunc("POST /api/v1/secrets", h.createSecret)
 	h.mux.HandleFunc("GET /api/v1/bindings", h.listBindings)
 	h.mux.HandleFunc("POST /api/v1/bindings", h.addBinding)
@@ -98,7 +101,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	auth := r.Header.Get("Authorization")
-	if !strings.HasPrefix(auth, "Bearer ") || subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth, "Bearer ")), []byte(h.engine.AdminToken)) != 1 {
+	if !strings.HasPrefix(auth, "Bearer ") || subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth, "Bearer ")), []byte(h.engine.CurrentAdminToken())) != 1 {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		respond(w, http.StatusUnauthorized, map[string]any{"error": map[string]string{"code": "UNAUTHORIZED", "message": "需要管理凭据"}})
 		return
@@ -124,7 +127,7 @@ func writeError(w http.ResponseWriter, err error) {
 		e = &fault.Error{Code: "INVALID_INPUT", Message: "请求体超过允许大小"}
 	}
 	switch e.Code {
-	case "INVALID_INPUT", "INVALID_PLAYER", "INVALID_CONFIG", "INVALID_SOURCE", "INVALID_PACKAGE", "INVALID_CODE":
+	case "INVALID_INPUT", "INVALID_PLAYER", "INVALID_CONFIG", "INVALID_SOURCE", "INVALID_PACKAGE", "INVALID_CODE", "INSECURE_DEFAULT_TOKEN":
 		status = http.StatusBadRequest
 	case "FORBIDDEN":
 		status = http.StatusForbidden
@@ -200,4 +203,41 @@ func page(r *http.Request) (int, int, error) {
 		return 0, 0, fault.New("INVALID_INPUT", "分页参数无效")
 	}
 	return limit, offset, nil
+}
+
+func (h *Handler) changeAdminToken(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		NewToken string `json:"new_token"`
+		Generate bool   `json:"generate"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	next := strings.TrimSpace(body.NewToken)
+	if body.Generate {
+		next = securefs.ID() + securefs.ID()
+	}
+	validated, err := config.ValidateAdminTokenValue(next)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if validated == config.DefaultAdminToken {
+		writeError(w, fault.New("INVALID_INPUT", "新管理 Token 不能继续使用默认值 admin123"))
+		return
+	}
+	if h.engine.TokenConflictsWithOtherSecret(validated) {
+		writeError(w, fault.New("INVALID_INPUT", "新管理 Token 不能与节点或适配器凭据相同"))
+		return
+	}
+	if err := config.WriteAdminSecret(h.engine.Dir, h.engine.Config.HTTP.AdminToken, validated); err != nil {
+		writeError(w, err)
+		return
+	}
+	h.engine.SetAdminToken(validated)
+	respond(w, http.StatusOK, map[string]any{
+		"updated":             true,
+		"token":               validated,
+		"default_admin_token": false,
+	})
 }

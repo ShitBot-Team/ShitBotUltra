@@ -159,6 +159,11 @@ func validRef(ref string) bool {
 
 func loopback(host string) bool { ip := net.ParseIP(host); return ip != nil && ip.IsLoopback() }
 
+func IsLoopbackListen(listen string) bool {
+	host, _, err := net.SplitHostPort(listen)
+	return err == nil && loopback(host)
+}
+
 func (c Config) Validate() error {
 	if c.Version != Version {
 		return fmt.Errorf("unsupported config_version %d", c.Version)

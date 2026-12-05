@@ -36,6 +36,15 @@ func (h *Handler) saveConfig(w http.ResponseWriter, r *http.Request) {
 		respond(w, http.StatusPreconditionRequired, map[string]any{"error": map[string]string{"code": "REVISION_REQUIRED", "message": "请在 If-Match 中提供读取时的 ETag"}})
 		return
 	}
+	cfg, err := config.Decode([]byte(body.Text))
+	if err != nil {
+		writeError(w, fault.New("INVALID_CONFIG", err.Error()))
+		return
+	}
+	if !config.IsLoopbackListen(cfg.HTTP.Listen) && h.engine.IsDefaultAdminToken() {
+		writeError(w, fault.New("INSECURE_DEFAULT_TOKEN", "开放非本机（公网）监听前，请先修改默认管理 Token（admin123）"))
+		return
+	}
 	doc, err := h.engine.ConfigStore.Save(body.Text, revision)
 	if err != nil {
 		writeError(w, err)

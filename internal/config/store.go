@@ -38,7 +38,7 @@ func Open(dir string) (*Store, Config, error) {
 		c := Defaults()
 		secretPath := filepath.Join(dir, "secrets", "admin.token")
 		if _, secretErr := os.Stat(secretPath); errors.Is(secretErr, os.ErrNotExist) {
-			if err = securefs.AtomicWrite(secretPath, []byte(securefs.ID()+securefs.ID()+"\n")); err != nil {
+			if err = securefs.AtomicWrite(secretPath, []byte(DefaultAdminToken+"\n")); err != nil {
 				return nil, c, err
 			}
 		} else if secretErr != nil {
@@ -91,7 +91,9 @@ func (s *Store) Save(text, revision string) (Document, error) {
 	return Document{Text: text, Revision: Revision([]byte(text))}, nil
 }
 
-func Secret(dir, ref string) (string, error) {
+const DefaultAdminToken = "admin123"
+
+func readSecretValue(dir, ref string) (string, error) {
 	if !validRef(ref) {
 		return "", errors.New("invalid secret reference")
 	}
@@ -115,9 +117,53 @@ func Secret(dir, ref string) (string, error) {
 		}
 		value = string(data)
 	}
-	value = strings.TrimSpace(value)
+	return strings.TrimSpace(value), nil
+}
+
+func Secret(dir, ref string) (string, error) {
+	value, err := readSecretValue(dir, ref)
+	if err != nil {
+		return "", err
+	}
 	if len(value) < 32 || len(value) > 4096 || strings.ContainsAny(value, "\r\n\x00") {
 		return "", fmt.Errorf("secret %s must contain 32 to 4096 characters", ref)
 	}
 	return value, nil
+}
+
+func ValidateAdminTokenValue(value string) (string, error) {
+	trimmed := strings.TrimSpace(value)
+	if strings.ContainsAny(trimmed, "\r\n\x00") {
+		return "", fault.New("INVALID_INPUT", "管理 Token 不能包含换行或空字符")
+	}
+	if len(trimmed) < 8 || len(trimmed) > 4096 {
+		return "", fault.New("INVALID_INPUT", "管理 Token 长度须为 8 至 4096 字符")
+	}
+	return trimmed, nil
+}
+
+func AdminSecret(dir, ref string) (string, error) {
+	value, err := readSecretValue(dir, ref)
+	if err != nil {
+		return "", err
+	}
+	if _, err := ValidateAdminTokenValue(value); err != nil {
+		return "", fmt.Errorf("admin secret %s must contain 8 to 4096 characters", ref)
+	}
+	return value, nil
+}
+
+func WriteAdminSecret(dir, ref, newToken string) error {
+	if !strings.HasPrefix(ref, "file:") || !validRef(ref) {
+		return fault.New("INVALID_CONFIG", "当前 http.admin_token 使用环境变量引用，无法在线写回文件")
+	}
+	validated, err := ValidateAdminTokenValue(newToken)
+	if err != nil {
+		return err
+	}
+	if validated == DefaultAdminToken {
+		return fault.New("INVALID_INPUT", "新管理 Token 不能继续使用默认值 admin123")
+	}
+	path := filepath.Join(dir, "secrets", strings.TrimPrefix(ref, "file:"))
+	return securefs.AtomicWrite(path, []byte(validated+"\n"))
 }

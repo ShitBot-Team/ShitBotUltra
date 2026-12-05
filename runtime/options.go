@@ -55,6 +55,8 @@ type Status struct {
 	Adapters              []adapter.Status `json:"adapters"`
 	LastError             string           `json:"last_error,omitempty"`
 	WebUIEnabled          bool             `json:"webui_enabled"`
+	DefaultAdminToken     bool             `json:"default_admin_token"`
+	PublicListener        bool             `json:"public_listener"`
 }
 
 type Validation struct {

@@ -52,9 +52,11 @@ type Engine struct {
 	Tasks       *task.Service
 	Events      *events.Bus
 	Hub         *minecraft.Hub
-	Adapters    map[string]adapter.Adapter
-	AdminToken  string
-	Dir         string
+	Adapters     map[string]adapter.Adapter
+	AdminToken   string
+	Dir          string
+	adminTokenMu sync.RWMutex
+	otherSecrets map[string]bool
 	logger      *slog.Logger
 	commands    *command.Service
 	router      *forwarding.Router
@@ -79,12 +81,13 @@ func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, d
 		}
 	}()
 	var err error
-	e.AdminToken, err = config.Secret(dir, cfg.HTTP.AdminToken)
+	e.AdminToken, err = config.AdminSecret(dir, cfg.HTTP.AdminToken)
 	if err != nil {
 		return nil, err
 	}
 	tokens := map[string]string{}
 	used := map[string]bool{e.AdminToken: true}
+	otherSecrets := map[string]bool{}
 	networks := map[string]string{}
 	for _, node := range cfg.Nodes {
 		token, err := config.Secret(dir, node.Token)
@@ -95,6 +98,7 @@ func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, d
 			return nil, errors.New("admin and node credentials must be distinct")
 		}
 		used[token] = true
+		otherSecrets[token] = true
 		tokens[node.ID] = token
 		networks[node.NetworkID] = node.IdentityMode
 	}
@@ -141,6 +145,7 @@ func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, d
 		if used[token] {
 			return nil, errors.New("bot credentials must not reuse admin or node credentials")
 		}
+		otherSecrets[token] = true
 		options, err := json.Marshal(conn.Options)
 		if err != nil {
 			return nil, fmt.Errorf("invalid options for connection %s", conn.ID)
@@ -154,12 +159,33 @@ func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, d
 	for i := range e.queues {
 		e.queues[i] = make(chan adapter.Event, 64)
 	}
+	e.otherSecrets = otherSecrets
 	e.Tasks, err = task.New(ctx, db, cfg, e.executeTask, e.Events.Publish, logger)
 	if err != nil {
 		return nil, err
 	}
 	success = true
 	return e, nil
+}
+
+func (e *Engine) CurrentAdminToken() string {
+	e.adminTokenMu.RLock()
+	defer e.adminTokenMu.RUnlock()
+	return e.AdminToken
+}
+
+func (e *Engine) SetAdminToken(token string) {
+	e.adminTokenMu.Lock()
+	defer e.adminTokenMu.Unlock()
+	e.AdminToken = token
+}
+
+func (e *Engine) IsDefaultAdminToken() bool {
+	return e.CurrentAdminToken() == config.DefaultAdminToken
+}
+
+func (e *Engine) TokenConflictsWithOtherSecret(token string) bool {
+	return e.otherSecrets[token]
 }
 
 func (e *Engine) Start() error {
