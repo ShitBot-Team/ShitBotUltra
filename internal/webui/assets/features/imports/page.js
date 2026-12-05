@@ -22,11 +22,17 @@ export default definePage(context => {
     reportFingerprint:'',
     excluded:new Set(),
     reportID:'',
+    includeStats:false,
+    includeInventories:false,
+    targetServerID:'',
+    nodes:[]
   });
   const networkPicker = () => view.networkPicker();
   async function loadSources() {
     const previous = new Map(s.sources.map(item => [item.id,item]));
-    const result = await api.sources();
+    const [result, conns] = await Promise.all([api.sources(), api.connections().catch(() => ({ nodes: [] }))]);
+    s.nodes = conns?.nodes || [];
+    if (!s.targetServerID && s.nodes.length) s.targetServerID = s.nodes[0].server_id || '';
     s.sources = result.items.map(item => ({
       ...item,
       label:previous.get(item.id)?.label || item.id,
@@ -41,7 +47,10 @@ export default definePage(context => {
         network_id:item.network_id,
         identity_mode:s.networks.find(n=>n.id===item.network_id)?.identity_mode||''
       })),
-      exclude:Array.from(s.excluded).sort()
+      exclude:Array.from(s.excluded).sort(),
+      include_stats:!!s.includeStats,
+      include_inventories:!!s.includeInventories,
+      ...(s.includeInventories && s.targetServerID.trim() ? { target_server_id: s.targetServerID.trim() } : {})
     };
   }
   function importsPanel() {
@@ -94,6 +103,14 @@ export default definePage(context => {
               )
             ])
           ),
+          grid([
+            check('同时迁移玩家累计在线时长 (player_stats)', s.includeStats, value => s.includeStats = value),
+            check('同时迁移历史背包快照 (inventory_snapshots)', s.includeInventories, value => s.includeInventories = value)
+          ]),
+          s.includeInventories ? field('目标服务器标识 (server_id)', s.targetServerID, value => s.targetServerID = value, {
+            placeholder: 'survival',
+            hint: '当旧库背包记录未包含 server_id 时统一写入此子服；不覆盖 Core 已有记录。'
+          }) : null,
           row([
             button(
               '生成 / 更新预览',
@@ -130,8 +147,11 @@ export default definePage(context => {
           report?h(
             'div',
             [
-              help('任务 '+report.id+' · 新增 '+report.added+' · 重复 '+report.duplicates+' · 冲突 '+report.conflicts+' · 排除 '+report.excluded),
+              help('任务 '+report.id+' · 新增 '+report.added+' · 重复 '+report.duplicates+' · 冲突 '+report.conflicts+' · 排除 '+report.excluded
+                + (report.stats_count ? ' · 玩家时长 '+report.stats_count : '')
+                + (report.inventories_count ? ' · 背包快照 '+report.inventories_count : '')),
               help(report.committed_at?'已提交：'+date(report.committed_at)+' · 备份：'+report.backup:'预览有效期：'+date(report.expires_at)),
+              ...(report.warnings||[]).map(warn=>h('p',{class:'notice'},warn)),
               ...(report.errors||[]).map(error=>h('p',{class:'notice error'},error)),
               !current&&!report.committed_at?help('源文件、范围或排除项已变化，请重新生成预览后提交。'):null,
               expired?help('此预览已过期，请重新生成预览后提交。'):null,

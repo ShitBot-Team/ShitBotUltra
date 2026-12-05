@@ -11,5 +11,6 @@ export function featureAPI(signal) {
     report: id => call('imports/'+esc(id)),
     commit: id => call('imports/'+esc(id)+'/commit',{method:'POST'}),
     restore: id => call('imports/'+esc(id)+'/restore',{method:'POST'}),
+    connections: () => call('connections')
   };
 }

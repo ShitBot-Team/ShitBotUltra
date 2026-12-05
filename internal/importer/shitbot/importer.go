@@ -39,8 +39,11 @@ type Source struct {
 	IdentityMode string `json:"identity_mode"`
 }
 type Request struct {
-	Sources []Source `json:"sources"`
-	Exclude []string `json:"exclude"`
+	Sources            []Source `json:"sources"`
+	Exclude            []string `json:"exclude"`
+	IncludeStats       bool     `json:"include_stats,omitempty"`
+	IncludeInventories bool     `json:"include_inventories,omitempty"`
+	TargetServerID     string   `json:"target_server_id,omitempty"`
 }
 type Upload struct {
 	ID     string `json:"id"`
@@ -55,26 +58,31 @@ type Row struct {
 	Reason  string         `json:"reason,omitempty"`
 }
 type Report struct {
-	ID            string     `json:"id"`
-	Revision      int64      `json:"revision"`
-	ExpiresAt     time.Time  `json:"expires_at"`
-	Rows          []Row      `json:"rows"`
-	Errors        []string   `json:"errors"`
-	Ready         bool       `json:"ready"`
-	Added         int        `json:"added"`
-	Duplicates    int        `json:"duplicates"`
-	Conflicts     int        `json:"conflicts"`
-	Excluded      int        `json:"excluded"`
-	Backup        string     `json:"backup,omitempty"`
-	CommittedAt   *time.Time `json:"committed_at,omitempty"`
-	RestoredAt    *time.Time `json:"restored_at,omitempty"`
-	RestoreBackup string     `json:"restore_backup,omitempty"`
+	ID               string     `json:"id"`
+	Revision         int64      `json:"revision"`
+	ExpiresAt        time.Time  `json:"expires_at"`
+	Rows             []Row      `json:"rows"`
+	Errors           []string   `json:"errors"`
+	Warnings         []string   `json:"warnings,omitempty"`
+	Ready            bool       `json:"ready"`
+	Added            int        `json:"added"`
+	Duplicates       int        `json:"duplicates"`
+	Conflicts        int        `json:"conflicts"`
+	Excluded         int        `json:"excluded"`
+	StatsCount       int        `json:"stats_count,omitempty"`
+	InventoriesCount int        `json:"inventories_count,omitempty"`
+	Backup           string     `json:"backup,omitempty"`
+	CommittedAt      *time.Time `json:"committed_at,omitempty"`
+	RestoredAt       *time.Time `json:"restored_at,omitempty"`
+	RestoreBackup    string     `json:"restore_backup,omitempty"`
 }
 
 type preview struct {
-	report Report
-	hashes map[string]string
-	digest string
+	report      Report
+	hashes      map[string]string
+	digest      string
+	stats       []importedStat
+	inventories []importedInventory
 }
 type Service struct {
 	db         Database
@@ -262,6 +270,9 @@ func (s *Service) Preview(ctx context.Context, request Request) (Report, error) 
 	if len(request.Sources) == 0 || len(request.Sources) > 8 || len(request.Exclude) > maxRows {
 		return Report{}, fault.New("INVALID_INPUT", "一次导入需要 1 至 8 个源文件")
 	}
+	if request.IncludeInventories && request.TargetServerID != "" && !validLocalID.MatchString(request.TargetServerID) {
+		return Report{}, fault.New("INVALID_INPUT", "目标服务器 ID 格式无效")
+	}
 	p := preview{report: Report{ID: securefs.ID(), ExpiresAt: now.Add(15 * time.Minute), Rows: []Row{}, Errors: []string{}}, hashes: map[string]string{}}
 	exclude := map[string]bool{}
 	for _, id := range request.Exclude {
@@ -299,7 +310,19 @@ func (s *Service) Preview(ctx context.Context, request Request) (Report, error) 
 		if len(p.report.Rows) > maxRows {
 			return Report{}, fault.New("CAPACITY_EXCEEDED", "合并后的记录数超过 20000")
 		}
+		if request.IncludeStats || request.IncludeInventories {
+			st, inv, warns, extErr := readExtended(ctx, path, source, request.TargetServerID, request.IncludeStats, request.IncludeInventories)
+			if extErr != nil {
+				p.report.Errors = append(p.report.Errors, source.ID+": "+extErr.Error())
+				continue
+			}
+			p.stats = append(p.stats, st...)
+			p.inventories = append(p.inventories, inv...)
+			p.report.Warnings = append(p.report.Warnings, warns...)
+		}
 	}
+	p.report.StatsCount = len(p.stats)
+	p.report.InventoriesCount = len(p.inventories)
 	if len(exclude) > 0 {
 		return Report{}, fault.New("INVALID_INPUT", "排除列表包含未知记录，请重新预览")
 	}
@@ -482,6 +505,32 @@ func (s *Service) Commit(ctx context.Context, id string) (Report, error) {
 				}
 			}
 		}
+		migratedStats := 0
+		for _, st := range p.stats {
+			res, err := tx.ExecContext(ctx, `INSERT INTO player_stats(network_id,player_name,player_uuid,identity_mode,total_seconds,session_started_at,last_seen_at,node_id,boot_id)
+				VALUES(?,?,?,?,?,NULL,?,'import',?) ON CONFLICT(network_id,player_name) DO NOTHING`,
+				st.NetworkID, st.PlayerName, st.PlayerUUID, st.IdentityMode, st.TotalSeconds, st.LastSeenAt, id)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				migratedStats++
+			}
+		}
+		migratedInv := 0
+		for _, inv := range p.inventories {
+			res, err := tx.ExecContext(ctx, `INSERT INTO inventory_snapshots(network_id,server_id,player_name,player_uuid,identity_mode,captured_at,format_version,payload)
+				VALUES(?,?,?,?,?,?,1,?) ON CONFLICT(network_id,server_id,player_name) DO NOTHING`,
+				inv.NetworkID, inv.ServerID, inv.PlayerName, inv.PlayerUUID, inv.IdentityMode, inv.CapturedAt, inv.Payload)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				migratedInv++
+			}
+		}
+		p.report.StatsCount = migratedStats
+		p.report.InventoriesCount = migratedInv
 		if p.report.Added > 0 {
 			if err := storage.BumpRevision(ctx, tx); err != nil {
 				return err
@@ -553,6 +602,9 @@ func (s *Service) Restore(ctx context.Context, id string) (Report, error) {
 			if err := storage.BumpRevision(ctx, tx); err != nil {
 				return err
 			}
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM player_stats WHERE node_id='import' AND boot_id=? AND session_started_at IS NULL", id); err != nil {
+			return err
 		}
 		data, err := json.Marshal(report)
 		if err != nil {

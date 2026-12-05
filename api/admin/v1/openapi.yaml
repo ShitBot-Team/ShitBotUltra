@@ -546,6 +546,15 @@ paths:
                   maxItems: 20000
                   items:
                     type: string
+                include_stats:
+                  type: boolean
+                  default: false
+                include_inventories:
+                  type: boolean
+                  default: false
+                target_server_id:
+                  type: string
+                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$
       responses:
         '201':
           description: Revision-bound preview, expires after 15 minutes or Core restart. Conflicts require a new
@@ -1405,6 +1414,10 @@ components:
           type: array
           items:
             type: string
+        warnings:
+          type: array
+          items:
+            type: string
         ready:
           type: boolean
         added:
@@ -1414,6 +1427,10 @@ components:
         conflicts:
           type: integer
         excluded:
+          type: integer
+        stats_count:
+          type: integer
+        inventories_count:
           type: integer
         backup:
           type: string
