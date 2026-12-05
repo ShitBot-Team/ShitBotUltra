@@ -6,6 +6,8 @@ import { stream } from '../api/events.js';
 function initial() {
   return {
     authenticated: false,
+    mustChangeToken: false,
+    publicListener: false,
     status: {},
     connections: { nodes: [], adapters: [] },
     networks: [],
@@ -75,6 +77,8 @@ export function createSession() {
     if (epoch !== sessionGeneration() || version !== refreshVersion) return;
     Object.assign(state, {
       status,
+      mustChangeToken: !!status.default_admin_token,
+      publicListener: !!status.public_listener,
       connections,
       networks: networks.items,
       webui,
@@ -94,18 +98,8 @@ export function createSession() {
     Object.assign(state, initial());
   }
   onUnauthorized(logout);
-  async function login(credential) {
-    setToken(credential.trim());
-    const epoch = sessionGeneration();
-    try {
-      await refresh();
-    }
-    catch (error) {
-      if (epoch === sessionGeneration()) logout();
-      throw error;
-    }
-    if (epoch !== sessionGeneration()) return;
-    state.authenticated = true;
+  function startEventStream() {
+    stopStream();
     stopStream = stream(
       event => {
         state.events.unshift(event);
@@ -134,9 +128,31 @@ export function createSession() {
       }
     );
   }
+  async function login(credential) {
+    setToken(credential.trim());
+    const epoch = sessionGeneration();
+    try {
+      await refresh();
+    }
+    catch (error) {
+      if (epoch === sessionGeneration()) logout();
+      throw error;
+    }
+    if (epoch !== sessionGeneration()) return;
+    state.authenticated = true;
+    startEventStream();
+  }
+  async function changeAdminToken(newToken, generate = false) {
+    const result = await api.changeAdminToken(newToken, generate);
+    setToken(result.token);
+    await refresh();
+    startEventStream();
+    return result.token;
+  }
   return {
     state,
     login,
+    changeAdminToken,
     logout,
     refresh,
     setHooks(value) {

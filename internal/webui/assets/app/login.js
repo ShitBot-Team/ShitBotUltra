@@ -49,7 +49,7 @@ export default {
         h('fieldset', { class: 'page-fields', disabled: form.busy }, [
           field('管理 Token', form.credential, value => form.credential = value, {
             type: 'password',
-            placeholder: '粘贴你的管理凭据',
+            placeholder: '默认 Token：admin123（或粘贴已修改的 Token）',
             autocomplete: 'off',
             required: true,
             autofocus: true,
@@ -62,8 +62,8 @@ export default {
         ]),
         form.error ? h('p', { class: 'notice error', role: 'alert' }, form.error) : null,
         h('div', { class: 'login-note' }, [
-          h('p', { class: 'muted' }, ['默认凭据位于配置目录下的 ', h('code', 'secrets/admin.token')]),
-          help('凭据仅保留在页面内存中，刷新后需重新登录。')
+          h('p', { class: 'muted' }, ['首次启动默认管理 Token 为 ', h('code', 'admin123'), '，可在 ', h('code', 'secrets/admin.token'), ' 查看。']),
+          help('首次进入 WebUI 或开放公网监听时将要求修改默认 Token；凭据仅保留在页面内存中。')
         ]),
         h('footer', 'ShitBot-Team and contributors · AGPL-3.0-only')
       ])

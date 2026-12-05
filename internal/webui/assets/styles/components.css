@@ -84,5 +84,33 @@ ol.step-list { list-style: none; padding: 0; margin: 12px 0; }
 .collection-toolbar { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 13px 0; margin: 16px 0; }
 .collection-toolbar .actions { margin: 0; }
 .collection-toolbar .actions > .muted { flex-basis: 100%; font-size: 11px; }
+.modal-backdrop { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 20px; overflow: auto; background: rgba(14, 18, 30, .58); backdrop-filter: blur(4px); }
+.modal-dialog { width: 100%; max-width: 680px; max-height: calc(100vh - 40px); display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-raised); overflow: hidden; }
+.modal-dialog.modal-sm { max-width: 520px; }
+.modal-dialog.modal-lg { max-width: 780px; }
+.modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 18px 22px 14px; border-bottom: 1px solid var(--border); }
+.modal-title h2 { margin: 0; font-size: 16px; font-weight: 650; }
+.modal-title .muted { margin: 4px 0 0; }
+.modal-close { width: 32px; height: 32px; min-height: 32px; padding: 0; flex-shrink: 0; }
+.modal-body { padding: 20px 22px; overflow: auto; flex: 1 1 auto; }
+.modal-body > :last-child { margin-bottom: 0; }
+.modal-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; padding: 14px 22px; border-top: 1px solid var(--border); background: var(--surface-raised); }
+.type-card-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 10px 0 18px; }
+.type-card { position: relative; display: flex; align-items: flex-start; gap: 12px; width: 100%; text-align: left; padding: 14px 16px; min-height: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); cursor: pointer; transition: border-color .15s, background .15s, box-shadow .15s; }
+.type-card:hover:not(:disabled) { border-color: var(--accent); background: var(--surface-raised); }
+.type-card.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent); }
+.type-card-icon { display: grid; place-items: center; width: 38px; height: 38px; flex-shrink: 0; border-radius: 10px; background: var(--accent-soft); color: var(--accent); }
+.type-card.active .type-card-icon { background: var(--accent); color: var(--accent-ink); }
+.type-card-copy { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.type-card-copy strong { font-size: 13px; font-weight: 650; color: var(--text); }
+.type-card-copy small { font-size: 11px; line-height: 1.5; color: var(--muted); font-weight: 400; }
+.type-card-check { position: absolute; top: 10px; right: 10px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); }
+.type-card-check svg { width: 12px; height: 12px; }
+.input-inline { display: flex; align-items: flex-end; gap: 10px; margin-bottom: 18px; }
+.input-inline .field { flex: 1; margin-bottom: 0; }
+.slot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 10px; margin: 12px 0; }
+.slot-card { border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; background: var(--surface-raised); display: grid; gap: 4px; }
+.slot-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.slot-card strong { font-size: 12px; font-weight: 650; overflow-wrap: anywhere; }
 @media (max-width: 1040px) { .form-grid { grid-template-columns: minmax(0,1fr); } }
-@media (max-width: 600px) { .card { padding: 18px; border-radius: 10px; } td { max-width: 260px; } .actions .field { min-width: 130px; } .actions button { font-size: 12px; } .entity-grid { grid-template-columns: minmax(0,1fr); } .setup-step { flex-wrap: wrap; } .setup-step > button { margin-left: 39px; } }
+@media (max-width: 600px) { .card { padding: 18px; border-radius: 10px; } td { max-width: 260px; } .actions .field { min-width: 130px; } .actions button { font-size: 12px; } .entity-grid { grid-template-columns: minmax(0,1fr); } .setup-step { flex-wrap: wrap; } .setup-step > button { margin-left: 39px; } .type-card-grid { grid-template-columns: minmax(0,1fr); } .modal-dialog { max-height: calc(100vh - 20px); } }

@@ -1,9 +1,11 @@
-import { reactive } from '../../shared/vue.js';
+import { reactive, h } from '../../shared/vue.js';
 import { definePage, usePage } from '../../composables/page.js';
 import { useSettings } from '../../composables/settings.js';
 import { tasksAPI } from './api.js';
-import { date, downloadJSON } from '../../shared/format.js';
+import { clone, date, downloadJSON } from '../../shared/format.js';
 import { area, badge, check, empty, field, grid, help, pre, row, section, select, table } from '../../components/ui.js';
+import { modal } from '../../components/modal.js';
+import { icon } from '../../components/icon.js';
 
 const encoder = new TextEncoder();
 const controlCharacters = /[\x00-\x1f\x7f-\x9f]/;
@@ -73,18 +75,17 @@ export default definePage(context => {
     offset: 0,
     filterTaskID: 'all',
     activeTaskID: '',
-    selectedIndex: -1,
     pendingRunID: '',
     acknowledgedUnknownRunID: '',
     selectedRun: null,
-    search: ''
+    search: '',
+    modal: null
   });
 
   const config = () => settings.state.config || {};
   const draft = () => Array.isArray(settings.state.draft) ? settings.state.draft : [];
   const routes = () => Array.isArray(config().routes) ? config().routes : [];
   const nodes = () => Array.isArray(config().nodes) ? config().nodes : [];
-  const currentTask = () => draft()[state.selectedIndex] || null;
   const activeItem = () => state.snapshot?.items?.find(item => item.config.id === state.activeTaskID) || null;
 
   async function loadRuns() {
@@ -101,34 +102,56 @@ export default definePage(context => {
     if (!snapshot.items.some(item => item.config.id === state.activeTaskID)) {
       state.activeTaskID = snapshot.items[0]?.config.id || '';
     }
-    if (state.selectedIndex < 0 || state.selectedIndex >= draft().length) {
-      state.selectedIndex = draft().length ? 0 : -1;
-    }
     state.offset = 0;
     await loadRuns();
   }
 
-  function addTask() {
-    if (draft().length >= 128) throw new Error('任务数量已达到 128 个上限');
+  function openCreateTask() {
+    if (draft().length >= 128) { view.notify('任务数量已达到 128 个上限'); return; }
     const route = routes()[0];
-    const task = {
-      id: `task-${Date.now().toString(36)}-${(++taskSequence).toString(36)}`,
-      name: '新建任务',
-      enabled: false,
-      schedule: { kind: 'interval', every_seconds: 3600 },
-      action: { kind: 'bot.message', route_id: route?.id || '', text: '' }
+    state.modal = {
+      mode: 'create',
+      index: -1,
+      persisted: false,
+      busy: false,
+      error: '',
+      task: {
+        id: `task-${Date.now().toString(36)}-${(++taskSequence).toString(36)}`,
+        name: '新建任务',
+        enabled: false,
+        schedule: { kind: 'interval', every_seconds: 3600 },
+        action: { kind: 'bot.message', route_id: route?.id || '', text: '' }
+      }
     };
-    draft().push(task);
-    settings.state.persisted.push(false);
-    state.selectedIndex = draft().length - 1;
   }
 
-  function removeTask() {
-    const task = currentTask();
-    if (!task || !confirm(`确定删除任务“${task.name}”？保存后需重启 Core 才会从运行配置移除。`)) return;
-    draft().splice(state.selectedIndex, 1);
-    settings.state.persisted.splice(state.selectedIndex, 1);
-    state.selectedIndex = draft().length ? Math.min(state.selectedIndex, draft().length - 1) : -1;
+  function openEditTask(index) {
+    state.modal = {
+      mode: 'edit',
+      index,
+      persisted: !!settings.state.persisted[index],
+      busy: false,
+      error: '',
+      task: clone(draft()[index])
+    };
+  }
+
+  async function removeTask(index) {
+    const task = draft()[index];
+    if (!task || !confirm(`确定删除任务“${task.name}”？`)) return;
+    const prev = clone(settings.state.draft);
+    const prevPersisted = [...settings.state.persisted];
+    settings.state.draft.splice(index, 1);
+    settings.state.persisted.splice(index, 1);
+    try {
+      validateTasks(settings.state.draft);
+      await settings.save();
+    } catch (error) {
+      if (!confirm(`直接保存失败（${error.message}），是否仅保留在草稿中？`)) {
+        settings.state.draft = prev;
+        settings.state.persisted = prevPersisted;
+      }
+    }
   }
 
   function setScheduleKind(task, kind) {
@@ -146,10 +169,10 @@ export default definePage(context => {
     task.action = { kind, node_id: node?.id || '', text: '' };
   }
 
-  function validateDraft() {
-    if (draft().length > 128) throw new Error('任务数量不能超过 128');
+  function validateTasks(list = draft()) {
+    if (list.length > 128) throw new Error('任务数量不能超过 128');
     const ids = new Set();
-    for (const task of draft()) {
+    for (const task of list) {
       if (!idPattern.test(task.id) || ids.has(task.id)) throw new Error(`任务 ID 无效或重复：${task.id}`);
       ids.add(task.id);
       if (!task.name?.trim() || encoder.encode(task.name).length > 128 || controlCharacters.test(task.name)) {
@@ -195,8 +218,39 @@ export default definePage(context => {
     }
   }
 
+  async function commitTaskModal(persistNow) {
+    const dlg = state.modal;
+    if (!dlg || dlg.busy) return;
+    dlg.busy = true;
+    dlg.error = '';
+    const prevDraft = clone(settings.state.draft);
+    const prevPersisted = [...settings.state.persisted];
+    try {
+      const nextDraft = clone(draft());
+      const nextPersisted = [...settings.state.persisted];
+      if (dlg.mode === 'create') {
+        nextDraft.push(clone(dlg.task));
+        nextPersisted.push(false);
+      } else {
+        nextDraft[dlg.index] = clone(dlg.task);
+      }
+      validateTasks(nextDraft);
+      settings.state.draft = nextDraft;
+      settings.state.persisted = nextPersisted;
+      if (persistNow) await settings.save();
+      else view.notify('已将任务暂存至草稿，点击“保存任务配置”后生效。');
+      state.modal = null;
+    } catch (error) {
+      settings.state.draft = prevDraft;
+      settings.state.persisted = prevPersisted;
+      dlg.error = error.message || '保存任务失败';
+    } finally {
+      if (state.modal === dlg) dlg.busy = false;
+    }
+  }
+
   async function save() {
-    validateDraft();
+    validateTasks();
     await settings.save();
   }
 
@@ -279,10 +333,10 @@ export default definePage(context => {
     ];
   }
 
-  function taskEditor() {
-    const task = currentTask();
-    if (!task) return empty('还没有任务', '点击“新增任务”创建一个草稿。');
-    const index = state.selectedIndex;
+  function renderTaskModal() {
+    const dlg = state.modal;
+    if (!dlg) return null;
+    const task = dlg.task;
     const schedule = task.schedule;
     const action = task.action;
     const targetRoute = action.kind === 'bot.message' ? routes().find(item => item.id === action.route_id) : null;
@@ -290,36 +344,45 @@ export default definePage(context => {
     const targetOptions = action.kind === 'bot.message'
       ? routes().map(item => ({ id: item.id, label: item.id + ' · ' + (item.connection_id || '') }))
       : nodes().filter(item => (item.actions || []).includes(action.kind)).map(item => ({ id: item.id, label: item.id + ' · ' + (item.server_id || item.id) }));
-    return section('任务编辑器', [
-      grid([
-        field('任务 ID', task.id, value => task.id = value, { readonly: !!settings.state.persisted[index], placeholder: 'daily-notice' }),
-        field('显示名称', task.name, value => task.name = value, { placeholder: '每晚提醒' })
-      ]),
-      check('启用任务', task.enabled, value => task.enabled = value),
-      select('调度类型', schedule.kind, [
-        { id: 'interval', label: '固定间隔' },
-        { id: 'daily', label: '每日时间' }
-      ], value => setScheduleKind(task, value)),
-      schedule.kind === 'interval'
-        ? field('执行间隔（秒）', schedule.every_seconds, value => schedule.every_seconds = value, { type: 'number', min: 60, max: 604800, step: 1 })
-        : grid([
-          field('执行时间', schedule.at, value => schedule.at = value, { type: 'time', placeholder: '20:00' }),
-          field('IANA 时区', schedule.timezone, value => schedule.timezone = value, { placeholder: 'Asia/Shanghai' })
+    return modal({
+      title: dlg.mode === 'create' ? '新建定时任务' : '编辑定时任务',
+      subtitle: dlg.persisted ? '保存后需重启 Core 生效。' : '填写调度规则与执行动作。',
+      size: 'lg',
+      busy: dlg.busy,
+      error: dlg.error,
+      onClose: () => { if (!dlg.busy) state.modal = null; },
+      body: [
+        grid([
+          field('任务 ID *', task.id, value => task.id = value, { readonly: dlg.persisted, placeholder: 'daily-notice' }),
+          field('显示名称 *', task.name, value => task.name = value, { placeholder: '每晚提醒' })
         ]),
-      select('执行动作', action.kind, actionOptions, value => setActionKind(task, value)),
-      select(action.kind === 'bot.message' ? '目标机器人路由' : '目标游戏节点', action.kind === 'bot.message' ? action.route_id : action.node_id, targetOptions, value => {
-        if (action.kind === 'bot.message') action.route_id = value;
-        else action.node_id = value;
-      }),
-      targetOptions.length ? null : help(action.kind === 'bot.message' ? '当前没有可选路由，请先创建机器人连接和消息路由。' : '当前没有允许该动作的节点，请先在服务器管理中配置节点动作权限。'),
-      targetConnection?.type === 'qq.official' ? help('QQ 官方定时消息属于主动发送，不使用最近一条用户消息作为回复凭据。请先确认此应用对该会话的主动发送权限与配额；受平台限制时，执行记录会报告失败。') : null,
-      area('动作正文', action.text, value => action.text = value, 4),
-      help(`正文 ${encoder.encode(action.text || '').length}/2000 UTF-8 字节。不能包含换行或其他控制字符；command.execute 不能以 / 开头。`),
-      row([
-        view.button('删除当前任务', removeTask, { danger: true }),
-        badge(settings.state.persisted[index] ? '已保存的任务' : '新建草稿')
-      ])
-    ]);
+        check('启用任务', task.enabled, value => task.enabled = value),
+        select('调度类型', schedule.kind, [
+          { id: 'interval', label: '固定间隔' },
+          { id: 'daily', label: '每日时间' }
+        ], value => setScheduleKind(task, value)),
+        schedule.kind === 'interval'
+          ? field('执行间隔（秒）', schedule.every_seconds, value => schedule.every_seconds = value, { type: 'number', min: 60, max: 604800, step: 1 })
+          : grid([
+            field('执行时间', schedule.at, value => schedule.at = value, { type: 'time', placeholder: '20:00' }),
+            field('IANA 时区', schedule.timezone, value => schedule.timezone = value, { placeholder: 'Asia/Shanghai' })
+          ]),
+        select('执行动作', action.kind, actionOptions, value => setActionKind(task, value)),
+        select(action.kind === 'bot.message' ? '目标机器人路由' : '目标游戏节点', action.kind === 'bot.message' ? action.route_id : action.node_id, targetOptions, value => {
+          if (action.kind === 'bot.message') action.route_id = value;
+          else action.node_id = value;
+        }),
+        targetOptions.length ? null : help(action.kind === 'bot.message' ? '当前没有可选路由，请先创建机器人连接和消息路由。' : '当前没有允许该动作的节点，请先在服务器管理中配置节点动作权限。'),
+        targetConnection?.type === 'qq.official' ? help('QQ 官方定时消息属于主动发送，受平台权限与配额限制。') : null,
+        area('动作正文', action.text, value => action.text = value, 4),
+        help(`正文 ${encoder.encode(action.text || '').length}/2000 UTF-8 字节。不能包含换行；command.execute 不能以 / 开头。`)
+      ],
+      footer: [
+        h('button', { type: 'button', disabled: dlg.busy, onClick: () => state.modal = null }, '取消'),
+        h('button', { type: 'button', disabled: dlg.busy, onClick: () => commitTaskModal(false) }, '暂存草稿'),
+        h('button', { type: 'button', class: 'primary', disabled: dlg.busy, onClick: () => commitTaskModal(true) }, dlg.mode === 'create' ? '创建任务' : '保存修改')
+      ]
+    });
   }
 
   function runtimePanel() {
@@ -381,30 +444,36 @@ export default definePage(context => {
     dirty: () => settings.dirty() || !!state.pendingRunID,
     render: () => [
       section('任务配置', [
-        help('任务保存在 config.yaml。一个任务只执行一个目标的一个动作，不调用 Shell、不展开变量。'),
-        configToolbar(),
-        row([view.button('新增任务', addTask, { primary: true, disabled: draft().length >= 128 })]),
-        row([
-          badge(`${draft().length} 个任务`),
-          badge(`${draft().filter(task => task.enabled).length} 个启用`, 'success')
+        help('点击“新建任务”在弹窗中填写配置。一个任务只执行一个目标的一个动作，不调用 Shell。'),
+        settings.dirty() ? h('div', { class: 'collection-toolbar' }, configToolbar()) : null,
+        h('div', { class: 'panel-toolbar' }, [
+          draft().length ? field('搜索任务', state.search, value => state.search = value, { type: 'search', placeholder: '按名称或动作搜索' }) : row([
+            badge(`${draft().length} 个任务`),
+            badge(`${draft().filter(task => task.enabled).length} 个启用`, 'success')
+          ]),
+          row([
+            badge(`${draft().length} 个任务`),
+            badge(`${draft().filter(task => task.enabled).length} 个启用`, 'success'),
+            view.button([icon('add'), '新建任务'], openCreateTask, { primary: true, disabled: draft().length >= 128 })
+          ])
         ]),
-        draft().length ? field('搜索任务', state.search, value => state.search = value, { placeholder: '按名称、ID 或动作搜索' }) : null,
-        draft().length ? table(['ID', '名称', '启用', '调度', '动作', '操作'], draft().map((task, index) => ({ task, index })).filter(({ task }) => {
+        draft().length ? table(['名称', '启用', '调度', '动作', '操作'], draft().map((task, index) => ({ task, index })).filter(({ task }) => {
           const query = state.search.trim().toLocaleLowerCase();
           return !query || [task.id, task.name, actionLabel(task.action)].join(' ').toLocaleLowerCase().includes(query);
         }).map(({ task, index }) => [
-          task.id,
           task.name,
           badge(task.enabled ? '启用' : '禁用', task.enabled ? 'success' : ''),
           scheduleLabel(task.schedule),
           actionLabel(task.action),
-          view.button(state.selectedIndex === index ? '正在编辑' : '编辑', () => state.selectedIndex = index)
-        ]), '没有符合搜索条件的任务') : empty('还没有任务', '新建后可设置固定间隔或每日时间。'),
-        select('选择编辑任务', state.selectedIndex < 0 ? '' : String(state.selectedIndex), draft().map((task, index) => ({ value: String(index), label: `${task.name} (${task.id})` })), value => state.selectedIndex = value === '' ? -1 : Number(value)),
-        taskEditor()
+          row([
+            view.button('编辑', () => openEditTask(index)),
+            view.button('删除', () => removeTask(index), { danger: true })
+          ])
+        ]), '没有符合搜索条件的任务') : empty('还没有任务', '点击右上角“新建任务”创建固定间隔或每日定时任务。', view.button([icon('add'), '新建任务'], openCreateTask, { primary: true }))
       ]),
       runtimePanel(),
-      historyPanel()
+      historyPanel(),
+      renderTaskModal()
     ]
   };
 });

@@ -175,8 +175,7 @@ export default definePage(context => {
                 h('dt', '渲染服务'), h('dd', badge(live.rendering.enabled ? '已配置' : '未配置', live.rendering.enabled ? 'success' : '')),
                 h('dt', '消息路由'), h('dd', data?.routes ?? '—'),
                 h('dt', '自定义命令'), h('dd', data?.commands ?? '—')
-              ]),
-              h('p', { class: 'snapshot-note' }, '实例 ID：' + (live.status.instance_id || '未提供'))
+              ])
             ], 'about', '关于'),
             card('最近动态', 'clock', [
               events.length ? events.map(event => h('div', { class: ['event-item', /error|failed|disconnected|unconfirmed/.test(event.type) && 'warning'], key: event.id }, [

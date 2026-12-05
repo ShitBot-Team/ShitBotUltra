@@ -9,6 +9,7 @@ export function coreAPI(signal) {
     dashboard: () => call('dashboard'),
     webui: () => call('webui'),
     setWebUI: enabled => call('webui', { method: 'PUT', body: { enabled } }),
+    changeAdminToken: (newToken, generate = false) => call('admin-token', { method: 'PUT', body: { new_token: newToken, generate } }),
     rendering: () => call('rendering'),
     updates: () => call('updates'),
   };

@@ -1,7 +1,8 @@
 import { h, reactive, shallowRef, watch, onMounted, onBeforeUnmount, nextTick } from '../shared/vue.js';
 import { groups, routes, findRoute } from './routes.js';
 import { icon } from '../components/icon.js';
-import { badge, help } from '../components/ui.js';
+import { badge, help, field, row } from '../components/ui.js';
+import { modal } from '../components/modal.js';
 import { useTheme } from '../components/theme.js';
 
 export default {
@@ -18,7 +19,13 @@ export default {
       mobile: false,
       narrow: viewport.matches,
       error: '',
-      loading: false
+      loading: false,
+      newToken: '',
+      confirmToken: '',
+      tokenBusy: false,
+      tokenError: '',
+      tokenReveal: false,
+      changedNotice: ''
     });
     const page = shallowRef(null);
     let navigation = 0;
@@ -133,6 +140,46 @@ export default {
     const logout = () => {
       if (!ctx.isDirty() || confirm('退出将丢弃未保存的页面草稿。继续？')) ctx.logout();
     };
+    function generateStrongToken() {
+      const bytes = new Uint8Array(24);
+      crypto.getRandomValues(bytes);
+      const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+      state.newToken = hex;
+      state.confirmToken = hex;
+      state.tokenReveal = true;
+      state.tokenError = '';
+    }
+    async function submitAdminToken(event) {
+      event?.preventDefault();
+      if (state.tokenBusy) return;
+      const next = state.newToken.trim();
+      const confirmNext = state.confirmToken.trim();
+      if (next.length < 8 || next.length > 4096 || /[\r\n\0]/.test(next)) {
+        state.tokenError = '新管理 Token 长度须为 8 至 4096 字符，不能包含换行或空字符。';
+        return;
+      }
+      if (next === 'admin123') {
+        state.tokenError = '新管理 Token 不能继续使用默认值 admin123。';
+        return;
+      }
+      if (next !== confirmNext) {
+        state.tokenError = '两次输入的新 Token 不一致。';
+        return;
+      }
+      state.tokenBusy = true;
+      state.tokenError = '';
+      try {
+        const applied = await ctx.changeAdminToken(next);
+        state.newToken = '';
+        state.confirmToken = '';
+        state.tokenReveal = false;
+        state.changedNotice = applied;
+      } catch (error) {
+        state.tokenError = error.message || '修改管理 Token 失败';
+      } finally {
+        state.tokenBusy = false;
+      }
+    }
     function navigationGroups() {
       const query = state.search.trim().toLowerCase();
       const matched = routes.filter(route => !query || (route.title + route.description + route.id).toLowerCase().includes(query));
@@ -263,6 +310,14 @@ export default {
               h('button', { type: 'button', disabled: state.loading || !page.value, onClick: () => ctx.refreshPage() }, [icon('refresh'), '刷新'])
             ]),
             ctx.state.restartRequired ? h('p', { class: 'notice warning', role: 'status' }, '配置已保存，等待宿主重启后生效。连接状态与业务操作仍使用当前运行配置。') : null,
+            state.changedNotice ? h('div', { class: 'notice', role: 'status' }, [
+              h('strong', '管理 Token 已更新并保存：'),
+              h('p', ['请妥善保存新 Token（已同步写入 ', h('code', 'secrets/admin.token'), '）：', h('code', state.changedNotice)]),
+              h('div', { class: 'actions' }, [
+                h('button', { type: 'button', onClick: () => navigator.clipboard?.writeText(state.changedNotice) }, '复制 Token'),
+                h('button', { type: 'button', onClick: () => state.changedNotice = '' }, '我已保存')
+              ])
+            ]) : null,
             ctx.state.configurationError ? h('p', { class: 'notice error', role: 'alert' }, ctx.state.configurationError) : null,
             state.error ? h('p', { class: 'notice error', role: 'alert' }, state.error) : null,
             state.loading ? h('p', { class: 'loading', role: 'status' }, '正在加载页面…') : null,
@@ -275,7 +330,43 @@ export default {
               } }, 'ShitBotUltra · AGPL-3.0-only')
             ])
           ])
-        ])
+        ]),
+        ctx.state.mustChangeToken ? modal({
+          title: '安全设置：修改默认管理员 Token',
+          subtitle: ctx.state.publicListener
+            ? '检测到当前正在非本机地址监听（开放公网），必须立即更换默认 Token（admin123）。'
+            : '首次进入 WebUI 必须修改默认管理员 Token（admin123），以保护管理接口安全。',
+          size: 'sm',
+          dismissible: false,
+          busy: state.tokenBusy,
+          error: state.tokenError,
+          body: [
+            h('form', { id: 'force-token-form', onSubmit: submitAdminToken }, [
+              h('div', { class: 'input-inline' }, [
+                field('新管理 Token *', state.newToken, value => state.newToken = value, {
+                  type: state.tokenReveal ? 'text' : 'password',
+                  placeholder: '至少 8 位字符，不能为 admin123',
+                  required: true,
+                  autofocus: true
+                }),
+                h('button', { type: 'button', disabled: state.tokenBusy, onClick: generateStrongToken }, '随机生成')
+              ]),
+              field('确认新 Token *', state.confirmToken, value => state.confirmToken = value, {
+                type: state.tokenReveal ? 'text' : 'password',
+                placeholder: '再次输入新管理 Token',
+                required: true
+              }),
+              h('div', { class: 'actions' }, [
+                h('button', { type: 'button', disabled: state.tokenBusy, onClick: () => state.tokenReveal = !state.tokenReveal }, state.tokenReveal ? '隐藏字符' : '显示字符'),
+                help('更新后将直接写入 secrets/admin.token，后续刷新登录或开放公网请使用新 Token。')
+              ])
+            ])
+          ],
+          footer: [
+            h('button', { type: 'button', onClick: () => ctx.logout(), disabled: state.tokenBusy }, '退出登录'),
+            h('button', { type: 'submit', form: 'force-token-form', class: 'primary', disabled: state.tokenBusy || !state.newToken.trim() || !state.confirmToken.trim() }, state.tokenBusy ? '正在保存…' : '保存新 Token 并继续')
+          ]
+        }) : null
       ]);
     };
   }

@@ -98,6 +98,31 @@ export default definePage(context => {
             }
           )
         ]
+      ),
+      section(
+        '修改管理员 Token',
+        [
+          help('更换用于登录 WebUI 与 Desktop 的管理 Token（不能为 admin123，至少 8 个字符）。'),
+          grid([
+            field('新管理 Token', s.adminNewToken || '', v => s.adminNewToken = v, { type: s.revealAdminToken ? 'text' : 'password', placeholder: '输入新 Token 或留空点击右侧随机生成' }),
+            row([
+              view.button('随机生成', () => {
+                const bytes = new Uint8Array(24);
+                crypto.getRandomValues(bytes);
+                s.adminNewToken = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+                s.revealAdminToken = true;
+              }),
+              view.button('更新管理 Token', async () => {
+                const next = (s.adminNewToken || '').trim();
+                const applied = await context.changeAdminToken(next, !next);
+                s.adminNewToken = '';
+                s.latestAdminToken = applied;
+                view.notify('管理 Token 已更新并保存。');
+              }, { primary: true })
+            ])
+          ]),
+          s.latestAdminToken ? pre('新管理 Token（请妥善保存）：' + s.latestAdminToken) : null
+        ]
       )
     ]
   };
