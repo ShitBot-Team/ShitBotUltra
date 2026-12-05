@@ -230,7 +230,7 @@ export default {
           'aria-label': '控制台导航'
         }, [
           h('div', { class: 'brand' }, [
-            h('span', { class: 'brand-mark', 'aria-hidden': 'true' }, 'S'),
+            h('span', { class: 'brand-mark', 'aria-hidden': 'true' }, [h('img', { src: '/logo.png', alt: '', width: 28, height: 28 })]),
             h('div', { class: 'brand-name' }, ['ShitBotUltra', h('small', 'CORE CONSOLE')])
           ]),
           h('label', { class: 'nav-search' }, [

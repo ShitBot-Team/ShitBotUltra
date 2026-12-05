@@ -32,7 +32,7 @@ export default {
         onClick: theme.toggle
       }, icon(theme.state.value === 'dark' ? 'sun' : 'moon')),
       h('div', { class: 'login-story' }, [
-        h('div', { class: 'brand' }, [h('span', { class: 'brand-mark', 'aria-hidden': 'true' }, 'S'), h('span', 'ShitBotUltra')]),
+        h('div', { class: 'brand' }, [h('span', { class: 'brand-mark', 'aria-hidden': 'true' }, [h('img', { src: '/logo.png', alt: '', width: 28, height: 28 })]), h('span', 'ShitBotUltra')]),
         h('span', { class: 'eyebrow' }, 'YOUR SERVER WORKSPACE'),
         h('h1', ['连接每个世界，', h('br'), h('em', '管理每一份可能。')]),
         help('把 Minecraft、机器人与玩家放在一起，让日常管理更有条理。'),

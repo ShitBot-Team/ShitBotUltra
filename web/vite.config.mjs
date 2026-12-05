@@ -24,5 +24,8 @@ export default defineConfig({
   build: { outDir: '../internal/webui/optimized/dist', emptyOutDir: true, sourcemap: false },
   plugins: [{ name: 'core-source-digest', generateBundle() {
     this.emitFile({ type: 'asset', fileName: 'source.sha256', source: sourceDigest()+'\n' });
+    for (const iconFile of ['logo.png', 'favicon.png']) {
+      this.emitFile({ type: 'asset', fileName: iconFile, source: readFileSync(path.join(assets, iconFile)) });
+    }
   }}]
 });
