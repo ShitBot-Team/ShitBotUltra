@@ -25,7 +25,8 @@ export default {
       tokenBusy: false,
       tokenError: '',
       tokenReveal: false,
-      changedNotice: ''
+      changedNotice: '',
+      tasksOpen: false
     });
     const page = shallowRef(null);
     let navigation = 0;
@@ -76,6 +77,7 @@ export default {
         page.value = module.default;
         state.route = route;
         state.mobile = false;
+        state.tasksOpen = false;
         if (location.hash !== '#/' + id) history.pushState(null, '', '#/' + id);
         document.title = route.title + ' · ShitBotUltra';
         await nextTick();
@@ -104,6 +106,9 @@ export default {
       } else if (event.key === 'Escape' && state.mobile) {
         event.preventDefault();
         closeMenu();
+      } else if (event.key === 'Escape' && state.tasksOpen) {
+        event.preventDefault();
+        state.tasksOpen = false;
       } else if (event.key === 'Tab' && state.mobile && narrow()) {
         const elements = [...document.querySelectorAll('#sidebar a[href], #sidebar button:not(:disabled), #sidebar input:not(:disabled)')].filter(element => element.offsetParent !== null);
         const first = elements[0];
@@ -119,12 +124,16 @@ export default {
         }
       }
     }
+    const onDocClick = event => {
+      if (state.tasksOpen && !event.target.closest?.('.topbar-task-wrap')) state.tasksOpen = false;
+    };
     onMounted(() => {
       ctx.setNavigate(navigate);
       hash();
       window.addEventListener('hashchange', hash);
       window.addEventListener('beforeunload', leaving);
       window.addEventListener('keydown', keyboard);
+      window.addEventListener('click', onDocClick);
       viewport.addEventListener('change', resize);
     });
     onBeforeUnmount(() => {
@@ -133,6 +142,7 @@ export default {
       window.removeEventListener('hashchange', hash);
       window.removeEventListener('beforeunload', leaving);
       window.removeEventListener('keydown', keyboard);
+      window.removeEventListener('click', onDocClick);
       viewport.removeEventListener('change', resize);
       document.body.classList.remove('navigation-open');
       ctx.setNavigate(() => {});
@@ -209,6 +219,52 @@ export default {
         ]);
       });
     }
+    const browserPhaseLabel = phase => ({
+      idle: '空闲', downloading: '下载中', extracting: '解压中',
+      probing: '探测版本', ready: '已就绪', failed: '失败', canceled: '已取消'
+    })[phase] || phase || '空闲';
+    function taskCenterControl() {
+      const bt = ctx.state.browser?.task || {};
+      const up = ctx.state.updates || {};
+      const browserBusy = ['downloading', 'extracting', 'probing'].includes(bt.phase);
+      const updateBusy = ['checking', 'downloading', 'verifying', 'staging', 'applying'].includes(up.phase);
+      const activeCount = (browserBusy ? 1 : 0) + (updateBusy ? 1 : 0);
+      const label = browserBusy
+        ? `浏览器 ${Math.round(bt.progress || 0)}%`
+        : updateBusy ? '系统更新中' : '任务中心';
+      return h('div', { class: 'topbar-task-wrap' }, [
+        h('button', {
+          class: ['topbar-task-button', activeCount > 0 && 'active'],
+          type: 'button',
+          'aria-expanded': state.tasksOpen,
+          'aria-label': '下载与任务中心',
+          onClick: () => state.tasksOpen = !state.tasksOpen
+        }, [icon('download'), h('span', label)]),
+        state.tasksOpen ? h('div', { class: 'topbar-popover', role: 'dialog', 'aria-label': '下载与任务中心' }, [
+          h('div', { class: 'topbar-popover-head' }, [
+            h('strong', '下载与后台任务'),
+            badge(activeCount ? `${activeCount} 项进行中` : '全部空闲', activeCount ? 'accent' : '')
+          ]),
+          h('div', { class: 'topbar-popover-item' }, [
+            h('div', { class: 'topbar-popover-row' }, [
+              h('strong', 'ChromeHeadlessShell'),
+              badge(browserPhaseLabel(bt.phase), bt.phase === 'ready' ? 'success' : bt.phase === 'failed' ? 'danger' : browserBusy ? 'warning' : '')
+            ]),
+            browserBusy ? h('progress', { class: 'progress', value: Math.round(bt.progress || 0), max: 100 }) : null,
+            help(bt.message || (ctx.state.browser?.managed?.installed ? `已安装 ${ctx.state.browser.managed.browser_version || ctx.state.browser.managed.version}` : '尚未下载专用浏览器')),
+            h('button', { class: 'text-link', type: 'button', onClick: () => { state.tasksOpen = false; navigate('rendering'); } }, '前往图片渲染与浏览器管理 ↗')
+          ]),
+          h('div', { class: 'topbar-popover-item' }, [
+            h('div', { class: 'topbar-popover-row' }, [
+              h('strong', 'Core 软件更新'),
+              badge(up.available ? `发现新版本 ${up.latest_version}` : (up.phase || '空闲'), up.available ? 'accent' : '')
+            ]),
+            help(up.message || (up.current_version ? `当前版本 ${up.current_version}` : '暂无后台更新任务')),
+            h('button', { class: 'text-link', type: 'button', onClick: () => { state.tasksOpen = false; navigate('updates'); } }, '前往版本与更新 ↗')
+          ])
+        ]) : null
+      ]);
+    }
     return () => {
       const running = ctx.state.status.state === 'running';
       const currentGroup = groups.find(group => group.id === state.route.group);
@@ -281,6 +337,7 @@ export default {
             ]),
             h('div', { class: 'topbar-actions' }, [
               badge(ctx.state.streamState === '已连接' ? '事件流已连接' : ctx.state.streamState, ctx.state.streamState === '已连接' ? 'success' : 'warning'),
+              taskCenterControl(),
               h('span', { class: 'topbar-divider', 'aria-hidden': 'true' }),
               h('button', {
                 class: 'icon-button',

@@ -1,6 +1,6 @@
 import { h, reactive } from '../../shared/vue.js';
 import { json, safeLink, date } from '../../shared/format.js';
-import { help, row, grid, section, pre, field, area, select, table, badge, empty } from '../../components/ui.js';
+import { help, row, grid, section, pre, field, area, select, badge, empty, banner } from '../../components/ui.js';
 import { definePage, usePage } from '../../composables/page.js';
 import { featureAPI } from './api.js';
 
@@ -89,7 +89,14 @@ export default definePage(context => {
   function templatesPanel() {
     const template=s.template;
     const version=template?.versions.find(item=>item.revision===s.templateRevision);
+    const activeManifest=item=>item.versions?.find(v=>v.revision===item.published)?.manifest||item.versions?.[0]?.manifest;
     return [
+      !s.rendering.enabled?banner(
+        'warning',
+        '图片渲染器未配置或未启用',
+        '当前无法生成模板预览图片，机器人指令会自动回退为文字回复；你仍然可以在这里管理与编辑模板。',
+        button('前往安装 / 配置 ChromeHeadlessShell',()=>context.navigate('rendering'),{primary:true})
+      ):null,
       section(
         '模板目录',
         [
@@ -104,15 +111,24 @@ export default definePage(context => {
             await chooseTemplate(value.id);
           }),
           !s.templates.length?empty('尚未安装模板','导入本地 HTML/CSS 模板包后即可编辑与发布。'):null,
-          table(
-            ['模板','已发布','版本数','操作'],
-            s.templates.map(item=>[
-              item.id,
-              badge(item.published?'已发布 · '+item.published.slice(0,12):'未发布',item.published?'success':''),
-              item.versions.length,
-              button('管理',()=>chooseTemplate(item.id))
-            ])
-          )
+          s.templates.length?h('div',{class:'entity-grid'},s.templates.map(item=>{
+            const manifest=activeManifest(item);
+            const selected=s.template?.id===item.id;
+            return h('article',{class:['entity-card',selected&&'selected'],key:item.id},[
+              row([
+                h('h3',manifest?.name||item.id),
+                manifest?.version?badge('v'+manifest.version,'accent'):null
+              ]),
+              help(manifest?`${item.id} · 作者：${manifest.author}`:item.id),
+              row([
+                badge(item.published?'已发布 · '+item.published.slice(0,12):'未发布',item.published?'success':''),
+                badge((item.versions?.length||0)+' 个版本')
+              ]),
+              row([
+                button(selected?'当前编辑中':'管理与预览',()=>chooseTemplate(item.id),{primary:!selected})
+              ])
+            ]);
+          })):null
         ]
       ),
       template?section(

@@ -5,7 +5,7 @@ import { date, duration } from '../../shared/format.js';
 import { icon } from '../../components/icon.js';
 import { section, table, help, badge, empty, statusBadge } from '../../components/ui.js';
 
-const protocolName = type => ({ 'onebot.v11': 'OneBot v11', 'qq.official': 'QQ 官方机器人' })[type] || type;
+const protocolName = type => ({ 'onebot.v11': 'OneBot v11', 'qq.official': 'QQ 官方机器人', 'discord': 'Discord' })[type] || type;
 const eventNames = {
   'node.connected': '游戏节点已连接',
   'node.disconnected': '游戏节点已断开',
@@ -17,6 +17,16 @@ const eventNames = {
   'kick.unconfirmed': '玩家踢出结果未确认',
   'update.changed': '更新任务状态变化',
   'webui.changed': '控制台状态变化',
+  'rendering.browser': 'ChromeHeadlessShell 状态更新',
+  'template.imported': '图片模板已导入',
+  'template.published': '图片模板已发布',
+  'plugin.state': '扩展插件状态变化',
+  'tasks.changed': '定时任务已更新',
+  'tasks.paused': '定时任务调度变化',
+  'import.completed': '数据迁移导入完成',
+  'import.restored': '迁移回滚完成',
+  'conversation.observed': '发现新聊天会话',
+  'render.failed': '图片渲染失败',
   'connections': '连接状态已更新',
   'reset': '事件流已重新同步'
 };
@@ -164,7 +174,7 @@ export default definePage(context => {
                 jump('bindings', '绑定与白名单', '管理玩家准入', 'link'),
                 jump('routes', '消息路由', '连接游戏与会话', 'route'),
                 jump('tasks', '定时任务', '安排自动执行', 'clock'),
-                jump('templates', '图片模板', '编辑与预览图片', 'image')
+                jump('rendering', 'Chrome 渲染器', live.rendering.enabled ? '渲染器已启用' : '一键下载与配置浏览器', 'image')
               ])
             ]),
             card('实例信息', 'info', [
@@ -172,7 +182,7 @@ export default definePage(context => {
               h('dl', { class: 'detail-list' }, [
                 h('dt', 'Core 版本'), h('dd', live.status.version || '未提供'),
                 h('dt', '启动时间'), h('dd', date(live.status.started_at)),
-                h('dt', '渲染服务'), h('dd', badge(live.rendering.enabled ? '已配置' : '未配置', live.rendering.enabled ? 'success' : '')),
+                h('dt', '渲染服务'), h('dd', badge(live.rendering.enabled ? '已启用' : (live.browser?.managed?.installed ? '已安装未启用' : '未配置'), live.rendering.enabled ? 'success' : '')),
                 h('dt', '消息路由'), h('dd', data?.routes ?? '—'),
                 h('dt', '自定义命令'), h('dd', data?.commands ?? '—')
               ])

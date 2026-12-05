@@ -1,4 +1,4 @@
-import { h } from '../shared/vue.js';
+import { h, ref } from '../shared/vue.js';
 import { json } from '../shared/format.js';
 import { icon } from './icon.js';
 
@@ -68,6 +68,77 @@ export function field(label, value, change, options = {}) {
       options.hint ? h('small', options.hint) : null
     ]
   );
+}
+
+const SecretField = {
+  props: ['label', 'modelValue', 'onUpdate', 'options'],
+  setup(props) {
+    const visible = ref(false);
+    return () => {
+      const opts = props.options || {};
+      const readonly = !!opts.readonly;
+      return h('div', { class: 'field' }, [
+        h('span', props.label),
+        h('div', { class: 'secret-control' }, [
+          h('input', {
+            type: visible.value || readonly ? 'text' : 'password',
+            value: props.modelValue,
+            placeholder: opts.placeholder || '',
+            readonly,
+            disabled: !!opts.disabled,
+            required: !!opts.required,
+            id: opts.id,
+            autocomplete: opts.autocomplete || 'new-password',
+            onInput: event => props.onUpdate(event.target.value)
+          }),
+          !readonly ? h('button', {
+            type: 'button',
+            class: 'secret-toggle',
+            title: visible.value ? '隐藏内容' : '显示内容',
+            'aria-label': visible.value ? '隐藏内容' : '显示内容',
+            'aria-pressed': visible.value,
+            disabled: !!opts.disabled,
+            onClick: () => visible.value = !visible.value
+          }, icon(visible.value ? 'eyeOff' : 'eye')) : null
+        ]),
+        opts.hint ? h('small', opts.hint) : null
+      ]);
+    };
+  }
+};
+
+export function secretField(label, value, change, options = {}) {
+  return h(SecretField, { label, modelValue: value, onUpdate: change, options });
+}
+
+export function switchRow(title, subtitle, value, change, disabled = false) {
+  return h('label', { class: ['switch-row', disabled && 'disabled'] }, [
+    h('div', { class: 'switch-copy' }, [
+      h('strong', title),
+      subtitle ? h('small', subtitle) : null
+    ]),
+    h('span', { class: 'switch-pill' }, [
+      h('input', {
+        type: 'checkbox',
+        role: 'switch',
+        checked: !!value,
+        disabled,
+        onChange: event => change(event.target.checked)
+      }),
+      h('span', { class: 'switch-track', 'aria-hidden': 'true' })
+    ])
+  ]);
+}
+
+export function banner(tone, title, description, action = null) {
+  return h('div', { class: ['banner', tone], role: tone === 'danger' ? 'alert' : 'status' }, [
+    h('span', { class: 'banner-icon', 'aria-hidden': 'true' }, icon(tone === 'success' ? 'check' : tone === 'warning' || tone === 'danger' ? 'alert' : 'info')),
+    h('div', { class: 'banner-copy' }, [
+      h('strong', title),
+      description ? h('p', { class: 'muted' }, description) : null
+    ]),
+    action ? h('div', { class: 'banner-action' }, [action]) : null
+  ]);
 }
 
 export function area(label, value, change, lines = 8) {

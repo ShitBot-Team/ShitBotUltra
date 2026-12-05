@@ -11,6 +11,7 @@ export function coreAPI(signal) {
     setWebUI: enabled => call('webui', { method: 'PUT', body: { enabled } }),
     changeAdminToken: (newToken, generate = false) => call('admin-token', { method: 'PUT', body: { new_token: newToken, generate } }),
     rendering: () => call('rendering'),
+    browserState: () => call('rendering/browser'),
     updates: () => call('updates'),
   };
 }

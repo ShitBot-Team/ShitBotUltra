@@ -1,6 +1,6 @@
 import { h } from '../../shared/vue.js';
 import { collectionPage } from '../../components/collection-editor.js';
-import { field, grid, select, check, choices, table, section, badge, help, empty, row } from '../../components/ui.js';
+import { field, grid, select, check, choices, table, section, badge, help, empty, row, secretField } from '../../components/ui.js';
 
 export const actions = [
   'chat.send', 'player.kick', 'command.execute', 'inventory.read',
@@ -25,7 +25,7 @@ function nodeTokenBlock(node) {
     ? '（保存时将自动生成 64 位随机节点令牌并保存为 file: 凭据）'
     : (node._rawSecret || node.token || '');
   return h('div', { class: 'input-inline' }, [
-    field('节点身份令牌 (Token) *', displayValue, value => {
+    secretField('节点身份令牌 (Token) *', displayValue, value => {
       node._generateSecret = false;
       const trimmed = value.trim();
       if (trimmed.startsWith('file:') || trimmed.startsWith('env:') || trimmed === '') {
@@ -35,7 +35,6 @@ function nodeTokenBlock(node) {
         node._rawSecret = trimmed;
       }
     }, {
-      type: (node._rawSecret && !node._generateSecret) ? 'password' : 'text',
       readonly: !!node._generateSecret,
       placeholder: '输入 32+ 位密钥、file:node.token 引用，或点右侧随机生成',
       hint: '每个游戏节点需独立凭据，游戏端插件配置同一值即可连接。'

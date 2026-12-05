@@ -1,7 +1,7 @@
 import { h } from '../../shared/vue.js';
 import { definePage, usePage } from '../../composables/page.js';
 import { useSettings } from '../../composables/settings.js';
-import { section, help, field, grid, check, badge, row } from '../../components/ui.js';
+import { section, help, field, grid, switchRow, badge, row } from '../../components/ui.js';
 
 const limits = [
   ['code_ttl_seconds', '验证码有效期', 30, 3600],
@@ -29,8 +29,8 @@ export default definePage(context => {
         section('绑定与准入', [
           settings.toolbar(),
           grid([
-            check('启用绑定与白名单准入检查', binding.enabled, value => binding.enabled = value),
-            check('解绑后尝试踢出在线玩家', binding.kick_on_unbind, value => binding.kick_on_unbind = value)
+            switchRow('启用绑定与白名单准入检查', '未绑定玩家加入受保护节点时将被拦截并提示一次性验证码。', binding.enabled, value => binding.enabled = value),
+            switchRow('解绑后尝试踢出在线玩家', '当玩家解除账号绑定时通知在线节点断开当前会话。', binding.kick_on_unbind, value => binding.kick_on_unbind = value)
           ]),
           help('玩家首次进入游戏获取一次性验证码，再在机器人会话中发送 /bind 玩家名 验证码。白名单与绑定按游戏网络隔离。')
         ]),

@@ -1,7 +1,7 @@
 import { h } from '../../shared/vue.js';
 import { collectionPage } from '../../components/collection-editor.js';
 import { icon } from '../../components/icon.js';
-import { field, grid, check, badge, section, table, help, row, empty } from '../../components/ui.js';
+import { field, grid, check, badge, section, table, help, row, empty, secretField } from '../../components/ui.js';
 
 const types = [
   {
@@ -152,7 +152,7 @@ function secretInputBlock(connection) {
     : (connection._rawSecret || connection.token || '');
   return [
     h('div', { class: 'input-inline' }, [
-      field(label, displayValue, value => {
+      secretField(label, displayValue, value => {
         connection._generateSecret = false;
         const trimmed = value.trim();
         if (trimmed.startsWith('file:') || trimmed.startsWith('env:') || trimmed === '') {
@@ -162,7 +162,6 @@ function secretInputBlock(connection) {
           connection._rawSecret = trimmed;
         }
       }, {
-        type: (connection._rawSecret && !connection._generateSecret) ? 'password' : 'text',
         readonly: !!connection._generateSecret,
         placeholder: isOfficial ? '直接粘贴 32 位以上 AppSecret，或填写 file:qq-main.secret' : isDiscord ? '直接粘贴 Discord Bot Token，或填写 file:discord.token' : '直接填写密钥，填写 file:... 引用，或点右侧随机生成',
         hint: '支持直接填写 32–4096 字符密钥（自动创建加密凭据文件）、填写 file:/env: 引用。'

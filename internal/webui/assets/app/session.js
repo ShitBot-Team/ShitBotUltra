@@ -14,6 +14,7 @@ function initial() {
     network: '',
     webui: { enabled: true },
     rendering: { enabled: false },
+    browser: { platform: '', supported: true, runtime_enabled: false, managed: { installed: false }, task: { phase: 'idle', progress: 0, downloaded_bytes: 0, total_bytes: 0 }, sources: [] },
     updates: { enabled: false },
     events: [],
     streamState: '未连接',
@@ -63,13 +64,14 @@ export function createSession() {
     const epoch = sessionGeneration();
     const version = ++refreshVersion;
     cancelConnectionRefresh();
-    const [status, connections, networks, webui, rendering, updates, settings] = await Promise.all([
+    const [status, connections, networks, webui, rendering, updates, browser, settings] = await Promise.all([
       api.status(),
       api.connections(),
       api.networks(),
       api.webui(),
       api.rendering(),
       api.updates(),
+      api.browserState().catch(() => state.browser),
       // A manually edited invalid YAML file must not lock the administrator out
       // of the source editor while the Core is still running its valid snapshot.
       request('/api/v1/config/sections').then(value => ({ value }), error => ({ error }))
@@ -84,6 +86,7 @@ export function createSession() {
       webui,
       rendering,
       updates,
+      browser,
       restartRequired: settings.value ? settings.value.restart_required : state.restartRequired,
       configurationError: settings.error ? '无法读取配置表单，请在“配置与凭据”检查原文：' + settings.error.message : ''
     });
@@ -111,6 +114,15 @@ export function createSession() {
         if (['node.connected', 'node.disconnected', 'adapter.error'].includes(event.type)) scheduleConnections();
         if (event.type === 'update.changed') state.updates = event.data;
         if (event.type === 'webui.changed') state.webui = event.data;
+        if (event.type === 'rendering.browser' && event.data) {
+          state.browser = event.data;
+          state.rendering = {
+            ...state.rendering,
+            enabled: !!event.data.runtime_enabled,
+            browser_path: event.data.runtime_browser_path || '',
+            browser_version: event.data.runtime_browser_version || ''
+          };
+        }
         if (event.type === 'config.saved') {
           state.restartRequired = !!event.data.restart_required;
           state.configurationError = '';

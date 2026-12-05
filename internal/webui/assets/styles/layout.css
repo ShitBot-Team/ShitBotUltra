@@ -37,6 +37,15 @@
 .topbar-actions .topbar-divider { width: 1px; height: 20px; background: var(--border); }
 .icon-button { display: inline-grid; place-items: center; padding: 6px; min-width: 34px; min-height: 34px; border: 1px solid transparent; background: transparent; color: var(--muted); }
 .icon-button:hover:not(:disabled) { border-color: var(--border); }
+.topbar-task-wrap { position: relative; }
+.topbar-task-button { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; min-height: 32px; font-size: 12px; font-weight: 500; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-raised); color: var(--text); }
+.topbar-task-button.active { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
+.topbar-task-button svg { width: 15px; height: 15px; }
+.topbar-popover { position: absolute; right: 0; top: calc(100% + 10px); width: min(360px, 88vw); padding: 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow-raised); z-index: 60; display: grid; gap: 12px; }
+.topbar-popover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.topbar-popover-head strong { font-size: 13px; }
+.topbar-popover-item { padding: 11px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-raised); display: grid; gap: 6px; }
+.topbar-popover-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
 .avatar { display: grid; place-items: center; border-radius: 50%; width: 30px; height: 30px; color: var(--accent); background: var(--accent-soft); font-size: 11px; font-weight: 650; }
 .workspace main { max-width: 1570px; padding: 30px 32px 18px; margin: auto; min-height: calc(100vh - 66px); }
 .page-heading { display: flex; justify-content: space-between; align-items: center; gap: 24px; margin-bottom: 25px; }

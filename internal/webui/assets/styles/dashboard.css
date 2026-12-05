@@ -5,7 +5,9 @@
 .overview-hero-info { display: grid; justify-items: end; gap: 10px; min-width: 140px; }
 .overview-hero-info > small { font-size: 11px; color: var(--quiet); }
 .metrics { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 16px; margin-bottom: 23px; }
-.metric { padding: 20px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow); }
+.metric { position: relative; overflow: hidden; padding: 20px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow); transition: border-color .15s, transform .15s; }
+.metric::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 3px; background: linear-gradient(90deg, #60a5fa, #a78bfa, #f472b6); opacity: .75; }
+.metric:hover { border-color: var(--border-hover); transform: translateY(-1px); }
 .metric-label { display: flex; justify-content: space-between; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
 .metric-icon { display: grid; place-items: center; width: 33px; height: 33px; border-radius: 9px; color: var(--accent); background: var(--accent-soft); }
 .metric-icon svg { width: 17px; height: 17px; }
