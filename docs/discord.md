@@ -1,12 +1,20 @@
-# Discord 机器人适配器
+# Discord 机器人接入指南
 
-2026-12-05：新增独立 `discord` 适配器（`internal/adapter/discord/`），使用 Bot Token 通过 Discord Gateway v10 WebSocket 与 REST API v10 收发频道、子区与私信消息。
+Core 内置独立的 `discord` 适配器，基于 Discord Gateway v10 WebSocket 与 REST API v10 直接收发服务器频道、子区（Thread）与私信消息。
 
-## 接入配置
+---
 
-1. 在 [Discord Developer Portal](https://discord.com/developers/applications) 创建应用与机器人，复制 **Application / Bot ID**（数字 Snowflake）与 **Bot Token**。
-2. 若需要接收并转发聊天正文与 `/命令`，需在后台启用 **Message Content Intent**（对应 Intent 位 `32768`）。
-3. 在 WebUI“机器人适配器”或 Desktop“配置分区 -> 连接”中选择 **Discord 机器人** 协议卡片，填写数字应用 ID 并粘贴 Bot Token（自动保存至 `secrets/` 并在配置引用 `file:...`）。API Origin 留空默认使用 `https://discord.com`。
+## 接入步骤
+
+1. 打开 [Discord Developer Portal](https://discord.com/developers/applications) 创建或选择一个应用，进入 **Bot** 页面获取 **Bot Token** 与 **Application / Bot ID**（纯数字 Snowflake）。
+2. 如需识别群聊聊天文本与 `/指令`，务必在 Bot 设置中开启 **Message Content Intent**（对应位值 `32768`）。
+3. 在控制台 **机器人适配器 -> 新建连接**（或桌面端相应配置界面）选择 **Discord 机器人**：
+   - **账号（Account ID）**：填入数字 Application / Bot ID。
+   - **凭据（Token）**：粘贴 Bot Token（自动存为 `secrets/` 下的 `file:...` 引用）。
+   - **API 来源**：默认留空自动使用 `https://discord.com`。
+4. 保存配置并重启宿主；机器人在目标频道收到第一条消息后，即可在 **消息路由** 的活跃会话下拉框中直接选中对应频道 / 子区 ID。
+
+示例配置（`config.yaml` 节选）：
 
 ```yaml
 connections:
@@ -21,9 +29,10 @@ connections:
       shard: [0, 1]
 ```
 
-## 会话与能力边界
+---
 
-- 身份统一使用 `platform: discord`、`scope: <Bot/Application ID>`、`id: <Author User ID>`，与其他平台身份严格隔离。
-- 会话 `kind` 区分 `channel`（频道）、`thread`（子区/线程）与 `private`（私信频道 ID）。
-- 因 Discord 成员离群事件仅携带服务器 ID 而非单频道维度，路由禁止开启 `unbind_on_leave`。
-- 支持纯文本（最长 2000 Unicode 字符）、图片 URL Embed 与 PNG/JPEG/GIF/WEBP 上传（最大 10 MiB），被动回复关联原消息且在 60 分钟有效期及 4096 条上限内验证，发送遇 HTTP 5xx 或传输中断返回 `ErrUnknownResult` 不自动重发。
+## 使用特性与限制
+
+- **会话与身份隔离**：统一使用 `platform: discord`、`scope: <Bot/Application ID>` 隔离每个机器人的绑定身份；会话 `kind` 区分普通频道 `channel`、子区 `thread` 与私信 `private`。
+- **防误解绑保护**：Discord 成员离群事件仅带服务器（Guild）维度而非特定频道，为避免误伤跨频道成员，**Discord 路由禁止启用 `unbind_on_leave`**。
+- **消息与图片能力**：支持纯文本（单条上限 2000 字符）、图片 URL Embed 与 PNG / JPEG / GIF / WEBP 上传（单张上限 10 MiB）；命令被动回复在 60 分钟 / 4096 条缓存期内关联原消息。发送遇到 HTTP 5xx 或传输中断时标记 `RESULT_UNKNOWN` 且不自动重发。

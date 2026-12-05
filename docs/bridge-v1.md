@@ -1,45 +1,42 @@
-# Bridge v1 接入语义
+# Bridge v1 接入规范
 
-公开 Go 类型在 `api/bridge/v1/types.go`，JSON 形状在 `envelope.schema.json`。Schema 不能代替节点鉴权、权限、身份、期限和快照新鲜度检查。本文用于独立 Java MC API / Minecraft 端接入，未声称已交付这些客户端。
+Minecraft 服务端（Paper、Folia、Velocity、Bungee 等）通过 `/bridge/v1` WebSocket 协议与 Core 双向通信。公开 Go 类型定义在 [api/bridge/v1/types.go](../api/bridge/v1/types.go)，JSON 结构校验定义在 [api/bridge/v1/envelope.schema.json](../api/bridge/v1/envelope.schema.json)。
 
-## 连接与恢复
+---
 
-1. 游戏进程连接 `/bridge/v1` WebSocket，携带 `Authorization: Bearer <node token>` 和 `X-SBU-Node-ID: <configured node id>`，不发送 Origin。不启用消息压缩。一个节点同时只允许一个会话，重复连接返回 409。
-2. 10 秒内发送 `kind=control,type=hello,sequence=0`。信封和 hello 中的节点 / boot ID 必须一致，network/server ID 必须匹配 Core 配置。游戏进程每次启动生成新的 boot ID，同一进程重连保留它。
-3. Core 返回 `welcome`：协议版本、会话 ID、服务器时间、心跳间隔 20 秒、消息上限 3 MiB、持久化事件游标和 `snapshot_required`。每个方向有自己的序号，不能把 Core 的信封 sequence 当作游戏端游标。
-4. 后续游戏端信封序号在当前连接中严格递增，范围 1 至 `2^53-1`。重连的新事件必须高于 `resume_sequence`。权威节点每次重连都需要先发一个新鲜的 `players.snapshot`，其 sequence 高于游标；不要先重放旧的加入 / 离开增量来覆盖当前快照。
-5. Core 用 WebSocket ping 检测连接，10 秒无有效回应即断开；不是自定义 JSON 心跳。断开时关闭活动会话，重连快照重新建立状态，累计时长不计入停机时间。
+## 连接建立与断点恢复
 
-事件处理成功并保存游标后，Core 发 `ack`，其中 payload.sequence 是已处理的游戏端事件游标。重复的已确认事件不会重新处理。ack 不证明外部机器人消息已送达，也不证明游戏动作已完成。聊天转发采用有界、最多一次尝试，不能据 ack 宣称可靠消息队列语义。
+1. **握手鉴权**：游戏插件连接 `ws(s)://<host>/bridge/v1`，Header 需携带 `Authorization: Bearer <node_token>` 与 `X-SBU-Node-ID: <node_id>`（请勿发送浏览器 `Origin` Header，不开启 WebSocket 压缩）。同一 `node_id` 同一时间仅允许一个活动会话，重复连接会返回 HTTP 409。
+2. **发送 `hello`**：连接成功后 10 秒内发送 `kind=control`、`type=hello`、`sequence=0` 信封。节点 ID、`network_id`、`server_id` 必须与 Core 配置匹配；`boot_id` 每次开服重新生成，同一进程内断线重连保持不变。
+3. **接收 `welcome` 与状态同步**：Core 返回心跳规则（每 20 秒发送一次 WebSocket Ping，10 秒无回应断开）、单条消息上限（3 MiB）、持久化事件游标以及 `snapshot_required` 标记。
+   - **序号规则**：收发双方向各自维护严格递增的 `sequence`（`1` 到 `2^53-1`），重启或重连新事件必须高于 `resume_sequence`。
+   - **权威节点快照**：配置为 `session_authority: true` 的节点在每次连接后必须优先上报一次最新的全服 `players.snapshot`，使 Core 以真实在线状态为基准恢复。
+4. **确认语义（`ack`）**：Core 将事件写入游标后返回 `ack`；已确认过的游标事件不会重复处理。`ack` 表示 Core 已受理落盘，不代表外部聊天平台已确认送达。队列满时，请求返回 `BUSY`，事件则会触发 `event.rejected` 并断开连接以便客户端重连对账。
 
-事件被拒绝时发 `event.rejected` 后断开。权威快照缺失时发 `snapshot.required` 后断开。请求队列上限 64，满时请求返回 BUSY，事件满时断开以便重新建立状态。
+---
 
-## 当前消息集合
+## 消息类型一览
 
-| 方向 / kind | type | payload / 行为 |
+| 方向 / Kind | Type | 用途与主要规则 |
 | --- | --- | --- |
-| 游戏 → Core / request | `login.authorize` | `{player}`；返回 allowed、可选拒绝原因、验证码与期限 |
-| 游戏 → Core / request | `binding.get` | `{name}`；返回 player、whitelisted、bound，不返回社交账号凭据 |
-| 游戏 → Core / event | `players.snapshot` | `{players:[...]}`，最多 10000 人，仅会话权威节点 |
-| 游戏 → Core / event | `player.joined`、`player.left` | `{player}`，仅会话权威节点 |
-| 游戏 → Core / event | `inventory.snapshot` | 玩家、采集时间、format_version=1、JSON 对象 data；数据最多 2 MiB |
-| 游戏 → Core / event | `chat.message` | 玩家、文本、可选 origin_id；有 origin_id 的回声不再次转发 |
-| 游戏 → Core / event | `server.ready` | 不读取业务 payload；每个 boot ID 最多一次通知 |
-| Core → 游戏 / request | `chat.send` | `{text,origin_id}`；游戏端转发产生的聊天必须保留来源以抑制回环 |
-| Core → 游戏 / request | `player.kick` | `{player,reason}` |
-| Core → 游戏 / request | `command.execute` | `{command,actor_id}`，游戏控制台命令 |
-| Core → 游戏 / request | `inventory.read` | `{player}`；返回 InventorySnapshot |
-| Core → 游戏 / request | `tps.read` | `{}`；返回 ServerPerformance，无法测量时 TPS 为 null |
-| Core → 游戏 / request | `permission.check`、`placeholder.resolve` | Core 透传经授权的 JSON；平台专属 payload / 结果需在对应 MC API 中约定，目前不伪造统一实现 |
+| 游戏 → Core（Request） | `login.authorize` | 传入 `{ player }` 核验登录白名单与绑定状态，返回放行结果或验证码 |
+| 游戏 → Core（Request） | `binding.get` | 传入 `{ name }` 查询玩家基础绑定状态（不泄露社交账号密钥） |
+| 游戏 → Core（Event） | `players.snapshot` | 仅限权威节点上报当前全服在线玩家（上限 10000 人） |
+| 游戏 → Core（Event） | `player.joined` / `player.left` | 仅限权威节点上报单名玩家进退服事件 |
+| 游戏 → Core（Event） | `inventory.snapshot` | 玩家当前背包 JSON 数据（`format_version: 1`，单条最大 2 MiB） |
+| 游戏 → Core（Event） | `chat.message` | 服内聊天转发（UTF-8 上限 16000 字节；含 `origin_id` 的回声消息不二次转发） |
+| 游戏 → Core（Event） | `server.ready` | 服务端就绪通知（同一 `boot_id` 至多发送一次通知） |
+| Core → 游戏（Request） | `chat.send` | 向游戏端广播群消息，务必回填或忽略自带 `origin_id` 防止群服死循环 |
+| Core → 游戏（Request） | `player.kick` | 解绑或管理员动作触发踢出玩家 |
+| Core → 游戏（Request） | `command.execute` | 执行配置的控制台指令 |
+| Core → 游戏（Request） | `inventory.read` | 按需采集指定玩家的即时背包快照 |
+| Core → 游戏（Request） | `tps.read` | 查询服务器真实 `tps` / `mspt` / 内存统计（代理端无法测量时 `tps` 置 `null`） |
+| Core → 游戏（Request） | `permission.check` / `placeholder.resolve` | 透传受权平台指令的参数与结果（需游戏端插件自行实现对接） |
 
-所有玩家数据须符合网络 identity_mode。在线 / 转发模式的会话和背包数据必须携带 UUID。聊天正文最长 16000 UTF-8 字节，超过 30 秒的旧聊天不转发，未来时间偏差超过 30 秒会被拒绝。背包保留期限按配置处理，不用旧快照覆盖新快照。
+---
 
-`tps.read` 的 measured_at、tps、online_players、max_players 必须存在；tps_5m、tps_15m、mspt 和内存信息可选。Core 展示不超过一分钟的游戏采样，代理或不支持的平台显示不可用，不用 Core 吞吐量代替 TPS。
+## 请求期限、线程安全与 `RESULT_UNKNOWN`
 
-## 请求期限与副作用
-
-request 必须有 request_id、deadline 和 timeout_ms（1–30000）。接收端以本地期限控制执行，考虑最多 30 秒时钟偏差；响应使用相同 request_id 和 type。Core 下发游戏动作的预算最多 15 秒；每节点最多 64 个待回复动作。
-
-Core 给游戏动作设置 idempotency_key。游戏客户端必须在有界窗口内去重，并在适合的平台线程 / 区域线程执行动作。发送后超时、断开或响应类型不匹配时返回 `RESULT_UNKNOWN`，不能自动重试、不能宣称未执行。重启后的去重丢失也不能把结果改写为确定失败。客户端对 `login.authorize` 拒绝或连接不可用的处理属于游戏平台接入逻辑，应明确告知玩家。
-
-成功响应包含 payload；失败响应包含 `{error:{code,message}}`。管理 API 的 `/nodes/{id}/actions` 同样遵守节点允许动作与握手能力的交集。管理 API 超时不意味着已经下发的动作被撤销。
+- **时效控制**：每个 Request 都携带 `request_id`、`deadline` 与 `timeout_ms`（1–30000 ms）；Core 向游戏端下发动作的默认预算上限为 15 秒（每节点至多积压 64 条待确认动作）。
+- **主线程与幂等去重**：游戏端必须依据 Core 附带的 `idempotency_key` 在有界时间窗口内去重，并在对应平台允许的主线程/区域线程上安全执行指令或踢人操作。
+- **不模糊篡改执行结果**：发出请求后遇到断连、超时或协议错包时返回 `RESULT_UNKNOWN`，**不要自动重试，也不要直接当成“未执行”处理**。所有玩家名与 UUID 必须满足所在网络设置的 `identity_mode`（`online`/`forwarded` 必须带标准 UUID）。

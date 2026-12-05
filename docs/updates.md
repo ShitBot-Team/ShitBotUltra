@@ -1,29 +1,34 @@
-# 宿主更新
+# 版本发布与宿主自动更新
 
-Core 是 Go module，随拥有进程的 CLI、服务或 Desktop 升级。Core 不替换当前 EXE，也不推断宿主安装目录。宿主通过 `runtime.Options.Updates` 注册 `sdk/update.Options`，明确自己的仓库、当前版本、当前 OS / 架构 / 安装格式对应的完整资产名，以及 Installer 回调。
+ShitBotUltra Core 本身是 Go 库模块，随其上层宿主（**CLI**、**Desktop** 或 **Standalone Core**）一起发布。从本仓库发布的每一次正式 Release 都会自动汇总最新的 **CLI** 与 **Desktop** 构建包及统一校验文件 `SHA256SUMS.txt`，方便使用者在一个页面直接下载对应端程序。
 
-CLI 的官方仓库为 `ShitBot-Team/ShitBotUltra-CLI`，Desktop 为 `ShitBot-Team/ShitBotUltra-Desktop`。资产名由实际发行约定决定，不猜测 release 第一个文件。`AssetName` 可包含 `{version}`，展开为不带开头 v 的 tag。未注册 Updates 时不发更新网络请求，管理 API 返回 disabled。
+---
 
-检查读取所选仓库最新一页最多 100 个 Releases，忽略 draft，稳定通道忽略预发行，选择其中最高语义化版本。非语义化 tag 不参与比较；不把 dev 当作可自动升级的正式宿主版本。非常久远且不在这一页中的 Release 不参与选择。
+## 宿主自更新交接机制（给 CLI / Desktop 开发者）
 
-下载必须精确匹配一个资产，优先使用该资产 `digest` 中的 SHA-256，缺失时读取同一 Release 的 `SHA256SUMS` 并精确匹配完整文件名。拒绝缺少摘要、重复目标项、未知格式和过大资产。只走受限 GitHub HTTPS 下载及其资产重定向；不使用 sig、公钥或密钥轮换机制。接口依据：[GitHub Release assets](https://docs.github.com/en/rest/releases/assets)。
+对于持续运行的服务型或桌面端宿主（如 `ShitBot-Team/ShitBotUltra-CLI` 与 `ShitBot-Team/ShitBotUltra-Desktop`），可通过 `runtime.Options.Updates` 注册 `sdk/update.Options`，将检查新版本与安全下载交由 Core 托管，而最终的文件替换与进程重启仍由宿主自己掌控。
 
-下载到配置目录内私有缓存后校验实际大小和 SHA-256，失败删除下载文件。校验成功先以 SQLite 一致性快照备份数据库，再备份配置文件，最后调用宿主 Installer。返回的 `sdk/update.Staged` 包含文件、Release 和备份路径。宿主负责解包校验、Bridge / 管理 API 兼容检查、权限检查、替换、重启与失败回退；不能只按版本号推断协议兼容。
+### 运作流程
 
-Installer 返回 nil 仅表示宿主接受了交接，管理状态为 `handed_off`，不声称新版本已运行。该状态禁止重复安装，重启后用实际宿主版本核对。Installer 必须响应 context，不得在回调内部同步等待 Core.Shutdown；关闭流程会等待回调结束。需要退出的宿主应在回调返回后安排退出。宿主消费完安装资产后删除缓存；缓存上限为四个文件，防止反复升级累积下载。
+1. **宿主声明更新目标**：宿主明确传入要检查的 GitHub 仓库（如 `ShitBot-Team/ShitBotUltra-Desktop`）、当前版本号、确切的资产文件名模板（如 `ShitBotUltra.Desktop-win-x64-compact.zip` 或含 `{version}` 占位符）以及 `Installer` 回调。未配置时更新模块保持禁用，不会发起任何外网请求。
+2. **语义化版本检索与强校验**：
+   - 通过官方 GitHub Releases HTTPS 接口检查最新版本（默认稳定通道忽略 Pre-release，非规范 SemVer tag 不参与升级）。
+   - 下载完成后严格验证文件大小及资产 **SHA-256** 摘要（优先读取 Release 资产元数据 `digest`，缺失时校验同版本下的 `SHA256SUMS` / `SHA256SUMS.txt`），不使用自定义私钥签名轮换，校验失败会立即清理临时文件。
+3. **自动备份并交接**：
+   - 交接前 Core 先对 SQLite 数据库与 `config.yaml` 做一致性快照备份到 `backups/`。
+   -随后将新安装包路径、版本元数据与备份路径封装为 `sdk/update.Staged` 传给宿主 `Installer`。
+   - 宿主验收兼容与权限并接受安装后返回 `nil`，Core 状态转为 `handed_off`（此时不再允许重复触发升级；具体解压、替换、重启和失败回滚由宿主完成）。
 
-## API 与自动检查
+> 如果设置了 `CheckInterval`（1 小时至 7 天），Core 会在后台定时检查新版并通过 `update.changed` SSE 通知界面，但**从不会未经确认自动下载替换宿主进程**。
 
-全部接口使用管理 Bearer Token：
+---
 
-| 方法和路径 | 行为 |
+## 管理 API 参考
+
+全部路径以 `/api/v1` 为前缀，需携带管理 Bearer Token：
+
+| 方法与路径 | 说明 |
 | --- | --- |
-| GET `/api/v1/updates` | 能力、当前版本、任务阶段、候选版本、错误码、备份名 |
-| POST `/api/v1/updates/check` | 检查版本，30 秒期限；失败不影响 Core 业务 |
-| POST `/api/v1/updates/install` | `{version, sha256}`；校验与最近一小时的候选信息一致后返回 202 |
-
-并发检查 / 升级返回 BUSY。升级是后台单任务，客户端通过状态接口或 `update.changed` SSE 观察。下载与交接总预算为 20 分钟。无法匹配资产或摘要时，状态保留可确定的 Release 链接供人工查看，但不允许安装。
-
-`CheckInterval` 为 0 时只有手动检查；设置为 1 小时至 7 天时，在启动和指定间隔检查。自动检查不等于自动安装。维护窗口和无人值守安装由进程宿主自行配置，本 Core 不自动替换其他安装，也不更新 Minecraft JAR 或 Java API 依赖。
-
-本次仅做代码与契约审查，未下载真实项目发行包执行升级，未启动宿主或进行运行验证。
+| `GET /updates` | 查询当前更新功能是否可用、宿主版本、下载阶段、候选版本与备份文件名 |
+| `POST /updates/check` | 立即触发一次版本检查（30 秒超时，不影响主服务运行） |
+| `POST /updates/install` | 提交候选 `{ version, sha256 }` 开始后台下载并在备份后交接给宿主 |

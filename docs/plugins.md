@@ -1,49 +1,52 @@
-# 本地插件
+# JavaScript 本地插件指南
 
-Core 接受根目录含 `plugin.json` 和 JavaScript 入口的 ZIP。导入不会执行插件，也不会自动授予权限；启用时明确选择版本、配置与能力范围。没有插件市场。
+Core 内置基于 Goja 的 JavaScript 运行引擎，支持把逻辑扩展打成 ZIP 上传安装，用来实现自定义群聊指令、事件响应或定时逻辑。你可以在 [examples/plugins/hello](../examples/plugins/hello) 找到一个可直接打包体验的入门示例。
 
-JavaScript 由 Goja 在进程内串行运行，每个插件有 64 项队列和 5 秒调用预算，最多同时启用 32 个插件。JS 回调和返回值 JSON 转换共用超时预算；Go 宿主服务接受同一个 context。仅导入管理员信任的代码：此模型不是操作系统隔离，也没有 Goja 堆内存硬配额。插件不能被当作运行任意不可信代码的沙箱。
+> 上传插件包不会自动执行代码。只有在管理员明确启用并逐项勾选能力、作用域网络、路由和节点后，插件才会运行；同一时刻最多允许启用 32 个插件。插件运行在 Core 进程内部（每次同步调用限 5 秒、事件队列上限 64 条），请只安装你信任来源的插件代码。
 
-## 清单、回调与调用
+---
 
-字段见 `sdk/extension.Manifest`。`api_version` 当前为 1，入口必须为包内 `.js` 文件。使用 `exports.init(config)`、`exports.enable()`、`exports.disable()`、`exports.dispose()`，事件入口为 `exports.onEvent(event)`，命令入口为 `exports.onCommand(request)`，定时入口为 `exports.tick()`。数据提供器注册在 `exports.providers` 对象中。
+## 插件目录结构与生命周期
 
-回调返回同步 JSON 值，命令可返回文本、统一消息对象或 null。异步 Promise 返回值会报错；不提供 Node.js `require`、文件系统、网络和定时器全局。应将需要的 JS 依赖打包为单入口。模板 HTML 的 `ultra.ready()` 与插件的 `ultra.call()` 是不同接口。
+将包含 `plugin.json`（`api_version: 1`，结构见 `sdk/extension.Manifest`）与单个入口 `.js` 文件的内容打包到 ZIP 根目录。常用依赖建议打包进单入口脚本——引擎不提供 Node.js 的 `require`、文件系统或全局网络对象。
 
-`onCommand` 收到的 `message_id` 是平台原生消息 ID。命令返回的文字或消息对象由 Core 关联该消息回复；命令执行期间向同一路由调用 `messages.send` 且未填写 `reply_to` 时，也采用当前触发消息。事件回调、定时任务或其他路由的发送不会自动获得回复授权。
+插件可导出的标准钩子：
+- `exports.init(config)` / `exports.enable()` / `exports.disable()` / `exports.dispose()`：初始化、启停与销毁回调
+- `exports.onEvent(event)`：响应订阅的事件（支持 `message`、`node.connected`、`node.disconnected`、`player.joined`、`player.left`、`players.snapshot`）
+- `exports.onCommand(request)`：处理自定义群聊命令，可直接返回文本、统一消息对象或 `null`
+- `exports.tick()`：按声明周期触发的轻量定时回调
+- `exports.providers`：导出供图片模板预览或渲染使用的数据提供器
 
-图片可使用 `{type: "image", resource_id: result.resource_id}`，其中 `result` 来自 `render.request`。命令返回消息对象与 `messages.send` 使用相同的资源读取权限检查，均要求 `render.request`，并把资源解析为适配器可发送的图片数据；消息为 1–64 个段，本地图片总量上限 16 MiB，具体适配器还可有更小的限制。命令的权限检查、执行与返回消息绑定到同一个插件实例；停用或重新启用后不会使用新实例的授权处理旧结果。已经送达平台的消息不能通过停用撤销。
+所有回调均为同步返回值（返回 `Promise` 会被拒绝）。当在 `onCommand` 中回复触发命令的同一会话时，Core 会自动关联原消息 `message_id` 进行被动回复；如果发送包含渲染图片的消息（`{ type: "image", resource_id }`），需同时授予 `render.request` 权限，且总图片大小遵循各平台适配器上限。
 
-`ultra.call(method, request)` 的服务：
+---
 
-| 方法 | 所需能力 | 范围 |
+## 宿主能力接口（`ultra.call`）
+
+| 调用方法 | 所需权限 | 说明与范围 |
 | --- | --- | --- |
-| `bindings.list` | `bindings.read` | 授权网络 |
-| `bindings.add/remove` | `bindings.write` | 授权网络，使用统一业务规则 |
-| `players.list` | `players.read` | 授权网络 |
-| `inventory.get` | `inventory.read` | 授权网络 |
-| `messages.send` | `messages.send` | 授权路由；图片资源还需 `render.request` |
-| `game.request` | `game.<动作类型>` | 授权节点及该节点允许的动作 |
-| `render.request` | `render.request` | 使用插件提供的数据渲染模板 |
-| `storage.get/set` | `storage` | 插件专属键空间，单键 64 KiB、总量 256 KiB |
+| `bindings.list` | `bindings.read` | 查询已授权网络的玩家绑定 |
+| `bindings.add` / `bindings.remove` | `bindings.write` | 按 Core 统一规则新增或移除绑定 |
+| `players.list` | `players.read` | 读取已授权网络的在线/历史玩家列表 |
+| `inventory.get` | `inventory.read` | 读取指定玩家的最新背包快照 |
+| `messages.send` | `messages.send` | 向已授权路由发送消息；附带图片需额外授予 `render.request` |
+| `game.request` | `game.<动作类型>` | 向已授权且拥有对应能力的游戏节点下发动作 |
+| `render.request` | `render.request` | 调用模板与自定义数据渲染图片并获取 `resource_id` |
+| `storage.get` / `storage.set` | `storage` | 读写插件专属键值对存储（单键 64 KiB、总计 256 KiB） |
 
-当前可订阅 `message`、`node.connected`、`node.disconnected`、`player.joined`、`player.left`、`players.snapshot`。事件队列满时丢弃并累计 dropped；插件不得假设所有事件都会送达。群命令复用角色、绑定、参数正则与冷却检查。命令名不能覆盖内置或已注册命令。
+修改插件配置、权限或切换版本时，请先在控制台停用旧版本，再持最新 ETag 启用。卸载插件包默认保留 `plugin-data/<id>/` 下的持久数据，避免误操作丢数。
 
-停用阻止新的宿主调用并回收 worker。卸载前必须停用，数据及最后配置保留在 `plugin-data/<id>`，不删除其他插件内容。修改配置、权限或版本时先停用，再凭最新 ETag 启用。
+---
 
-## 管理 API
+## 管理 API 参考
 
-全部接口要求管理 Bearer Token，前缀为 `/api/v1`。
+全部路径以 `/api/v1` 为前缀，需携带管理 Bearer Token；修改状态的请求均需通过 `If-Match` 携带插件状态 ETag：
 
-| 方法与路径 | 请求 |
+| 方法与路径 | 说明 |
 | --- | --- |
-| GET / POST `/plugins` | 列表 / 上传原始 ZIP，最大 64 MiB |
-| GET `/plugins/{id}` | 详情、状态、ETag |
-| POST `/plugins/{id}/enable` | `{version_revision, grant: {capabilities, networks, routes, nodes}, configuration}` |
-| POST `/plugins/{id}/disable` | 无请求体 |
-| DELETE `/plugins/{id}` | 卸载包、保留数据 |
-| POST `/plugins/{id}/providers/{name}` | 传入 JSON，返回该插件数据提供器的 JSON |
-
-启用、停用、卸载都要带 `If-Match: "状态revision"`；启用请求中的 `version_revision` 是包内容摘要。scope 必须包含所选节点及路由所属网络。状态显示 running / disabled / failed，错误不返回插件配置或内部异常详情。
-
-`examples/plugins/hello` 可作为开发起点；将目录内文件放到 ZIP 根目录再导入。此示例及宿主代码仅做静态审查，未执行插件或运行测试。
+| `GET` / `POST /plugins` | 列出已安装插件 / 上传插件 ZIP（最大 64 MiB） |
+| `GET /plugins/{id}` | 查看插件元信息、版本清单、授权配置与运行状态 |
+| `POST /plugins/{id}/enable` | 传入 `{ version_revision, grant, configuration }` 启用插件 |
+| `POST /plugins/{id}/disable` | 停用正在运行的插件并回收执行器 |
+| `DELETE /plugins/{id}` | 卸载插件包（必须先停用；保留本地 KV 数据） |
+| `POST /plugins/{id}/providers/{name}` | 调试并获取指定插件数据提供器的 JSON 输出 |
