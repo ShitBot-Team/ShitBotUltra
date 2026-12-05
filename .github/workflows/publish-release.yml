@@ -1,0 +1,180 @@
+name: Publish Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (SemVer without leading v, e.g. 1.0.0)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark release as pre-release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    name: Verify Go tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run Go tests
+        run: go test -count=1 ./...
+
+  build-core:
+    name: Build Core (${{ matrix.asset_suffix }})
+    needs: verify
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: windows
+            goarch: amd64
+            asset_suffix: windows-x64
+            ext: ".exe"
+            archive: zip
+          - goos: windows
+            goarch: arm64
+            asset_suffix: windows-arm64
+            ext: ".exe"
+            archive: zip
+          - goos: linux
+            goarch: amd64
+            asset_suffix: linux-amd64
+            ext: ""
+            archive: tar.gz
+          - goos: linux
+            goarch: arm64
+            asset_suffix: linux-arm64
+            ext: ""
+            archive: tar.gz
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Resolve release version
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            CLEAN="${INPUT_VERSION#v}"
+            TAG="v${CLEAN}"
+          fi
+          VERSION="${TAG#v}"
+          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.+-]+)?$ ]]; then
+            echo "Invalid SemVer release version: ${VERSION}" >&2
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Build optimized WebUI assets for embedding
+        run: |
+          cd web
+          npm ci
+          npm run build
+
+      - name: Build Core executable and package archive
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+          VERSION: ${{ steps.meta.outputs.version }}
+          ASSET_SUFFIX: ${{ matrix.asset_suffix }}
+          EXT: ${{ matrix.ext }}
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          mkdir -p stage dist
+          BINARY="ShitBotUltra-Core${EXT}"
+          go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "stage/${BINARY}" ./cmd/core
+          cp LICENSE THIRD_PARTY_NOTICES.md stage/
+          BASE_NAME="ShitBotUltra-Core-${VERSION}-${ASSET_SUFFIX}"
+          if [ "${ARCHIVE}" = "zip" ]; then
+            ASSET_NAME="${BASE_NAME}.zip"
+            (cd stage && zip -9 -r "../dist/${ASSET_NAME}" .)
+          else
+            ASSET_NAME="${BASE_NAME}.tar.gz"
+            tar -C stage -czf "dist/${ASSET_NAME}" .
+          fi
+          (cd dist && sha256sum "${ASSET_NAME}" > "${ASSET_NAME}.sha256")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-dist-${{ matrix.asset_suffix }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="v${INPUT_VERSION#v}"
+          fi
+          VERSION="${TAG#v}"
+          IS_PRERELEASE="${INPUT_PRERELEASE}"
+          if [[ "${IS_PRERELEASE}" != "true" && "${VERSION}" == *-* ]]; then
+            IS_PRERELEASE="true"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: core-dist-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          find . -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' \) -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ShitBotUltra Core ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          files: release-assets/*

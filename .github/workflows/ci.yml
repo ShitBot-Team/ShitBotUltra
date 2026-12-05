@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: Go (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Vet and build
+        shell: bash
+        run: |
+          go vet ./...
+          go build ./...
+
+      - name: Run unit tests
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            go test -race -count=1 ./...
+          else
+            go test -count=1 ./...
+          fi
+
+      - name: Smoke test Core CLI entrypoint
+        shell: bash
+        run: |
+          go run ./cmd/core --help
+          go run ./cmd/core --version
+          printf "config_version: 1\nwebui: true\nhttp:\n  listen: 127.0.0.1:17880\n  admin_token: file:admin.token\n" | go run ./cmd/core config validate --file -
+
+  webui:
+    name: WebUI TypeScript & Vite build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Verify embedded assets and build bundle
+        shell: bash
+        run: |
+          test -f internal/webui/assets/index.html
+          test -f internal/webui/assets/logo.png
+          test -f internal/webui/assets/favicon.png
+          cd web
+          npm ci
+          npm run build
+          test -f ../internal/webui/optimized/dist/index.html
+          test -f ../internal/webui/optimized/dist/logo.png
+          test -f ../internal/webui/optimized/dist/favicon.png
+          test -f ../internal/webui/optimized/dist/source.sha256
