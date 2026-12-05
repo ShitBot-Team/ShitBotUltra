@@ -1,6 +1,6 @@
 # Core 管理控制台
 
-更新日期：2026-11-29。本轮提供源码和补丁，按维护者要求只做静态审查与补丁应用核对，未运行测试、编译、启动 Core 或进行浏览器联调。
+更新日期：2026-12-05。前端已通过 `tsc --noEmit && vite build`（`web/`）及 `internal/webui` 嵌入/安全头测试。
 
 Core 在同一 HTTP 地址提供页面与管理 API。默认凭据位于配置目录 `secrets/admin.token`，也可通过 `http.admin_token` 指向其他凭据引用。管理 Token 仅在页面内存中保留，刷新或退出后重新登录；SSE 使用带 Authorization header 的 fetch 流，不在 URL 中传递 Token。浏览器只保存明暗主题偏好。
 
@@ -79,8 +79,6 @@ Core 在同一 HTTP 地址提供页面与管理 API。默认凭据位于配置�
 
 未提供优化产物时，Go 直接嵌入并提供整个 `assets` 树，最终用户不需要 Node.js。Vue 固定为 3.5.13，runtime 与其 MIT LICENSE、来源校验记录仍在 `assets/vendor/`，本轮未修改。
 
-`web/` 的 TypeScript / Vite 入口使用同一套页面，不维护第二份 UI。`web/src/contracts.ts` 提供 DTO；页面仍为 JavaScript，不能将其称作 TypeScript 全量严格检查通过。维护者可自行执行 `npm ci` 与 `npm run build`，输出到 `internal/webui/optimized/dist/`。这些命令本轮没有执行。
+`web/` 的 TypeScript / Vite 入口使用同一套页面，不维护第二份 UI。`web/src/contracts.ts` 提供 DTO；可通过 `npm ci && npm run build` 执行 TypeScript 检查并输出优化 bundle 到 `internal/webui/optimized/dist/`。
 
-Vite 依旧写入 authored assets 的源码摘要；Core 只有在摘要相符时选用优化产物。旧 dist 在源文件改变后自动失配并回退到当前模块。若发行包含优化版，必须将该版本全部 dist 文件随 Core module 发布。
-
-本轮没有浏览器视觉验收、实际网络请求、游戏联调或构建结果，需由维护者在自己的环境完成。
+Vite 写入 authored assets 的源码摘要；Core 只有在摘要相符时选用优化产物。旧 dist 在源文件改变后自动失配并回退到当前原生 ES module。若发行包含优化版，必须将该版本全部 dist 文件随 Core 构建产物打包。

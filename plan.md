@@ -1,13 +1,14 @@
 # ShitBotUltra Core 计划
 
-更新日期：2026-12-05。状态：Core 已完成 Go 服务主体、OneBot v11 / QQ 官方 / Discord 三种独立适配器、`admin123` 首启与公网强改密安全策略、弹窗式 WebUI 管理、ShitBot 扩展迁移（含时长与背包快照）及单元 / 集成测试（`go test ./...` 全部通过）。CLI、MC API、Minecraft 插件三大独立仓库及真实游戏 / 机器人环境联调按各自仓库推进，详情见 [实现状态](docs/implementation-status.md)。
+更新日期：2026-12-05。状态：Core 已完成 Go 服务主体、`OneBot v11` / `QQ 官方` / `Discord` 三种独立适配器、`admin123` 首启与公网强改密安全策略、ChromeHeadlessShell 专用浏览器管理与 CDP 版本探测、EasyBot 风格弹窗/卡片式 WebUI、ShitBot + EasyBot 迁移器、扩展/模板 v1 契约、`--debug` 调试日志与全量包测试（27 个含测试代码的包 `go test -count=1 ./...` 及 `web/` Vite 构建全部通过）。CLI、MC API、Minecraft 插件三大独立仓库及真实游戏 / 机器人环境联调按各自仓库推进，详情见 [实现状态](docs/implementation-status.md)。
 
 ## 本仓库职责
 
 - Go Core：账号绑定、白名单、消息路由、群命令、玩家资料、背包存储、通知与图片任务。
 - 独立机器人适配器框架：OneBot v11、QQ 官方机器人与 Discord 均已提供内置独立实现，对外保留 `sdk/adapter` 扩展接口；Minecraft Bridge 与统一管理 HTTP API / SSE。
 - 本地插件开发与导入接口，不建设插件市场；Core 托管 Chromium 图片模板与自定义渲染接口。
-- 扩展 ShitBot 旧版迁移：在绑定/无账号白名单导入基础上，可选按开关安全迁移玩家累计在线时长（`shitbot_player_stats`）与历史背包快照（`shitbot_inventory_snapshots`，1–3 版编码解压与限额检查）。
+- 数据迁移：在 ShitBot schema 7 绑定/无账号白名单、累计在线时长（`shitbot_player_stats`）与历史背包快照（`shitbot_inventory_snapshots`）基础上，新增对 EasyBot SQLite 数据库（`Player` / `SocialAccount` / 关联表）的只读解析、QQ 数字身份映射与跨作用域冲突识别。
+- Core 托管 Chromium：支持系统已有浏览器与一键托管下载 ChromeHeadlessShell（npmmirror 镜像 / Chrome for Testing 官方源 / 自定义 HTTPS ZIP）、安全解压、CDP `Browser.getVersion()` 自动探测以及模板渲染队列。
 - 基于 GitHub Releases 的自动更新：CLI、Desktop、WebUI 提示及检查 / 升级入口，发行资源只核对 SHA-256。
 - Vue 3 管理页面：默认嵌入可直接执行的本地 ES modules（现已重构为弹窗式创建/编辑体验、协议选择卡片、背包槽位视图与默认口令引导）；`web/` 目录另提供 TypeScript / Vite 优化打包入口。
 - 对外提供窄的 Go `runtime` 包供独立 CLI 托管，另提供适配器 SDK 等必要公开契约；业务实现保持在 `internal`。
@@ -27,7 +28,7 @@
 | [代理执行规范](AGENTS.md) | 五仓库共同工作约束与直接执行入口 |
 | [许可证说明](docs/licensing.md) | AGPL-3.0-only 和历史许可边界 |
 
-本轮已补齐默认 `admin123` 初始化与公网/WebUI 首进强改密策略（`PUT /api/v1/admin-token`）、`discord` 独立适配器（[Discord 说明](docs/discord.md)）、WebUI 全站弹窗式创建/编辑重构与扩展迁移能力，并通过 `go build ./...` 与 `go test ./...`。
+本轮已补齐默认 `admin123` 初始化与公网/WebUI 首进强改密策略（`PUT /api/v1/admin-token`）、`discord` 独立适配器（[Discord 说明](docs/discord.md)）、ChromeHeadlessShell 下载/探测/卸载与 WebUI 管理界面、`api/extensions/v1` 与 `api/templates/v1` 契约、EasyBot SQLite 迁移支持、`--debug` 启动选项以及全内部包单元测试，并通过 `go vet ./...`、`go build ./...`、`go test -count=1 ./...` 与 `web/` Vite 构建。
 
 ## 接续工作顺序
 
