@@ -317,7 +317,7 @@ func (s *Service) cleanupLocked() error {
 		}
 		id := strings.TrimSuffix(entry.Name(), ".image")
 		if _, err := os.Stat(filepath.Join(s.dir, id+".json")); errors.Is(err, os.ErrNotExist) {
-			if err := os.Remove(filepath.Join(s.dir, entry.Name())); err != nil {
+			if err := os.Remove(filepath.Join(s.dir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
 		}
