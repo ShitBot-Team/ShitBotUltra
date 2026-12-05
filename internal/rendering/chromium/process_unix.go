@@ -2,6 +2,9 @@
 
 package chromium
 
-import "os/exec"
+import "github.com/chromedp/chromedp"
 
-func hideWindow(cmd *exec.Cmd) {}
+func platformAllocatorOptions() []chromedp.ExecAllocatorOption {
+	// Leave ModifyCmdFunc unset so chromedp applies platform defaults such as Linux Pdeathsig.
+	return nil
+}

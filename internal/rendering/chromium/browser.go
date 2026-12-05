@@ -39,7 +39,8 @@ type ProbeResult struct {
 
 func startContext(ctx context.Context, executable string) (context.Context, context.CancelFunc) {
 	opts := append([]chromedp.ExecAllocatorOption{}, chromedp.DefaultExecAllocatorOptions[:]...)
-	opts = append(opts, chromedp.ExecPath(executable), chromedp.Flag("allow-file-access-from-files", false), chromedp.Flag("no-sandbox", false), chromedp.Flag("disable-extensions", true), chromedp.ModifyCmdFunc(hideWindow))
+	opts = append(opts, chromedp.ExecPath(executable), chromedp.Flag("allow-file-access-from-files", false), chromedp.Flag("no-sandbox", false), chromedp.Flag("disable-extensions", true))
+	opts = append(opts, platformAllocatorOptions()...)
 	allocCtx, allocCancel := chromedp.NewExecAllocator(ctx, opts...)
 	chromeCtx, chromeCancel := chromedp.NewContext(allocCtx)
 	return chromeCtx, func() {

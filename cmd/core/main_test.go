@@ -63,4 +63,15 @@ func TestCoreHelpVersionAndConfigValidate(t *testing.T) {
 	if !strings.Contains(out.String(), "--debug") {
 		t.Fatalf("expected --debug documented in help output, got %q", out.String())
 	}
+
+	if len(shutdownSignals()) == 0 {
+		t.Fatal("expected at least one shutdown signal")
+	}
+
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("AppData", "")
+	if _, err := resolveConfigFile("", ""); err == nil {
+		t.Fatal("expected resolveConfigFile to return error when user config dir is unavailable")
+	}
 }

@@ -3,8 +3,10 @@
 package securefs
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 func restrict(path string, dir bool) error {
@@ -23,5 +25,18 @@ func replace(src, dst string) error {
 		return err
 	}
 	defer d.Close()
-	return d.Sync()
+	if err := d.Sync(); err != nil && !toleratedDirSyncErr(err) {
+		return err
+	}
+	return nil
+}
+
+func toleratedDirSyncErr(err error) bool {
+	return errors.Is(err, syscall.EINVAL) ||
+		errors.Is(err, syscall.ENOTSUP) ||
+		errors.Is(err, syscall.EOPNOTSUPP) ||
+		errors.Is(err, syscall.EISDIR) ||
+		errors.Is(err, syscall.ENOTTY) ||
+		errors.Is(err, syscall.EPERM) ||
+		errors.Is(err, syscall.EROFS)
 }

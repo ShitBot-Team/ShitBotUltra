@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -180,5 +181,24 @@ func TestSendAndErrorHandling(t *testing.T) {
 	statusCode = http.StatusInternalServerError
 	if _, err := client.Send(context.Background(), target, adapter.Text("fail 500")); !errors.Is(err, adapter.ErrUnknownResult) {
 		t.Fatalf("expected HTTP 500 on POST to yield ErrUnknownResult, got %v", err)
+	}
+}
+
+func TestIdentifyPayloadUsesRuntimeOS(t *testing.T) {
+	raw, err := New(adapter.Config{
+		ID:        "dc-main",
+		AccountID: "111222333444555666",
+		Token:     "test-bot-token",
+	})
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	client := raw.(*Client)
+	props, ok := client.identifyData()["properties"].(map[string]string)
+	if !ok {
+		t.Fatalf("expected properties map, got %T", client.identifyData()["properties"])
+	}
+	if props["os"] != runtime.GOOS {
+		t.Fatalf("identify properties.os = %q, want %q", props["os"], runtime.GOOS)
 	}
 }

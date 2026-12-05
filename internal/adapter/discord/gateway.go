@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"time"
 
@@ -20,6 +21,19 @@ type payload struct {
 	D  json.RawMessage `json:"d"`
 	S  *int64          `json:"s,omitempty"`
 	T  string          `json:"t,omitempty"`
+}
+
+func (c *Client) identifyData() map[string]any {
+	return map[string]any{
+		"token":   c.cfg.Token,
+		"intents": c.opts.Intents,
+		"shard":   c.opts.Shard,
+		"properties": map[string]string{
+			"os":      runtime.GOOS,
+			"browser": "ShitBotUltra",
+			"device":  "ShitBotUltra",
+		},
+	}
 }
 
 func (c *Client) connect(ctx context.Context, sink adapter.Sink) error {
@@ -103,16 +117,7 @@ func (c *Client) connect(ctx context.Context, sink adapter.Sink) error {
 			"seq":        *sequence,
 		})
 	} else {
-		err = write(2, map[string]any{
-			"token":   c.cfg.Token,
-			"intents": c.opts.Intents,
-			"shard":   c.opts.Shard,
-			"properties": map[string]string{
-				"os":      "windows",
-				"browser": "ShitBotUltra",
-				"device":  "ShitBotUltra",
-			},
-		})
+		err = write(2, c.identifyData())
 	}
 	if err != nil {
 		return err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -22,5 +23,15 @@ func TestProbeRejectsMissingOrInvalidExecutables(t *testing.T) {
 	}
 	if _, err := Probe(ctx, dummy); err == nil {
 		t.Fatal("expected error when executable is not a valid Chromium binary")
+	}
+}
+
+func TestPlatformAllocatorOptions(t *testing.T) {
+	opts := platformAllocatorOptions()
+	if runtime.GOOS == "windows" && len(opts) == 0 {
+		t.Fatal("expected Windows hide-window allocator option")
+	}
+	if runtime.GOOS != "windows" && len(opts) != 0 {
+		t.Fatalf("expected no ModifyCmdFunc override on %s, got %d options", runtime.GOOS, len(opts))
 	}
 }

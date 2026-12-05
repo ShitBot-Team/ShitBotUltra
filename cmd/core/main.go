@@ -86,7 +86,7 @@ func runServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, cancel := signal.NotifyContext(context.Background(), shutdownSignals()...)
 	defer cancel()
 	return instance.Run(ctx)
 }
@@ -113,17 +113,11 @@ func runConfig(args []string, stdin io.Reader, stdout io.Writer) error {
 			return errors.New("configuration input exceeds size limit")
 		}
 	} else {
-		target := *filePath
-		if target == "" {
-			dir := *configDir
-			if dir == "" {
-				if userCfg, cfgErr := os.UserConfigDir(); cfgErr == nil {
-					dir = filepath.Join(userCfg, "ShitBotUltra")
-				}
-			}
-			target = filepath.Join(dir, "config.yaml")
+		var target string
+		target, err = resolveConfigFile(*configDir, *filePath)
+		if err == nil {
+			data, err = os.ReadFile(target)
 		}
-		data, err = os.ReadFile(target)
 	}
 	if err != nil {
 		return err
@@ -139,6 +133,21 @@ func runConfig(args []string, stdin io.Reader, stdout io.Writer) error {
 		return errInvalidConfig
 	}
 	return nil
+}
+
+func resolveConfigFile(configDir, filePath string) (string, error) {
+	if filePath != "" {
+		return filePath, nil
+	}
+	dir := configDir
+	if dir == "" {
+		userCfg, err := os.UserConfigDir()
+		if err != nil {
+			return "", err
+		}
+		dir = filepath.Join(userCfg, "ShitBotUltra")
+	}
+	return filepath.Join(dir, "config.yaml"), nil
 }
 
 func defaultConfigDirectory() string {
