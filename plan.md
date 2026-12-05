@@ -24,7 +24,7 @@
 | [参考项目与依据](docs/plan/05-参考项目与依据.md) | 已查阅的官方项目和普通版源码基线 |
 | [扩展接口与数据导入](docs/plan/06-扩展接口与数据导入.md) | 本地插件、独立适配器、Chromium 模板与署名、白名单合并、Java MC API |
 | [贡献指南](CONTRIBUTING.md) | Conventional Commits 与简明 PR 约定 |
-| [代理执行规范](AGENTS.md) | 五仓库共同工作约束；agent.md 仅作导航 |
+| [代理执行规范](AGENTS.md) | 五仓库共同工作约束与直接执行入口 |
 | [许可证说明](docs/licensing.md) | AGPL-3.0-only 和历史许可边界 |
 
 本轮已补齐默认 `admin123` 初始化与公网/WebUI 首进强改密策略（`PUT /api/v1/admin-token`）、`discord` 独立适配器（[Discord 说明](docs/discord.md)）、WebUI 全站弹窗式创建/编辑重构与扩展迁移能力，并通过 `go build ./...` 与 `go test ./...`。
