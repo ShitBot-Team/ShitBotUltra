@@ -680,6 +680,126 @@ paths:
                     type: array
                     items:
                       type: string
+                  browser_path:
+                    type: string
+                  browser_version:
+                    type: string
+        default:
+          $ref: '#/components/responses/Error'
+  /rendering/browser:
+    get:
+      operationId: getBrowserState
+      responses:
+        '200':
+          description: Current ChromeHeadlessShell management and runtime status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserState'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: uninstallManagedBrowser
+      responses:
+        '200':
+          description: Managed ChromeHeadlessShell removed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserState'
+        default:
+          $ref: '#/components/responses/Error'
+  /rendering/browser/versions:
+    get:
+      operationId: listBrowserVersions
+      parameters:
+      - name: source
+        in: query
+        schema:
+          enum: [npmmirror, official]
+      responses:
+        '200':
+          description: Available ChromeHeadlessShell releases for host platform
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserVersions'
+        default:
+          $ref: '#/components/responses/Error'
+  /rendering/browser/download:
+    post:
+      operationId: downloadBrowser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BrowserDownloadRequest'
+      responses:
+        '202':
+          description: ChromeHeadlessShell download started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserState'
+        default:
+          $ref: '#/components/responses/Error'
+  /rendering/browser/cancel:
+    post:
+      operationId: cancelBrowserDownload
+      responses:
+        '200':
+          description: Download task state after cancellation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserState'
+        default:
+          $ref: '#/components/responses/Error'
+  /rendering/browser/probe:
+    post:
+      operationId: probeBrowser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BrowserProbeRequest'
+      responses:
+        '200':
+          description: CDP Browser.getVersion probe result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserProbeResult'
+        default:
+          $ref: '#/components/responses/Error'
+  /rendering/browser/apply:
+    post:
+      operationId: applyBrowserConfig
+      parameters:
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BrowserApplyRequest'
+      responses:
+        '200':
+          description: Browser applied to configuration and active renderer
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserApplyResult'
         default:
           $ref: '#/components/responses/Error'
   /templates:
@@ -1725,6 +1845,197 @@ components:
         expires_at:
           type: string
           format: date-time
+    BrowserSourceInfo:
+      type: object
+      additionalProperties: false
+      required: [id, name, recommended]
+      properties:
+        id:
+          enum: [npmmirror, official, custom]
+        name:
+          type: string
+        recommended:
+          type: boolean
+    ManagedBrowserInfo:
+      type: object
+      additionalProperties: false
+      required: [installed, platform]
+      properties:
+        installed:
+          type: boolean
+        version:
+          type: string
+        channel:
+          type: string
+        platform:
+          type: string
+        source:
+          type: string
+        executable:
+          type: string
+        resolved_executable:
+          type: string
+        browser_version:
+          type: string
+        sha256:
+          type: string
+        size:
+          type: integer
+        installed_at:
+          type: string
+          format: date-time
+    BrowserTaskState:
+      type: object
+      additionalProperties: false
+      required: [phase, downloaded_bytes, total_bytes, progress]
+      properties:
+        phase:
+          enum: [idle, downloading, extracting, probing, ready, failed, canceled]
+        source:
+          type: string
+        version:
+          type: string
+        channel:
+          type: string
+        download_url:
+          type: string
+        downloaded_bytes:
+          type: integer
+        total_bytes:
+          type: integer
+        progress:
+          type: number
+        message:
+          type: string
+        error:
+          type: string
+        updated_at:
+          type: string
+          format: date-time
+    BrowserState:
+      type: object
+      additionalProperties: false
+      required: [platform, supported, runtime_enabled, managed, task, sources]
+      properties:
+        platform:
+          type: string
+        supported:
+          type: boolean
+        runtime_enabled:
+          type: boolean
+        runtime_browser_path:
+          type: string
+        runtime_browser_version:
+          type: string
+        configured_browser_path:
+          type: string
+        configured_browser_version:
+          type: string
+        managed:
+          $ref: '#/components/schemas/ManagedBrowserInfo'
+        task:
+          $ref: '#/components/schemas/BrowserTaskState'
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/BrowserSourceInfo'
+    BrowserVersionItem:
+      type: object
+      additionalProperties: false
+      required: [version, platform, url]
+      properties:
+        version:
+          type: string
+        channel:
+          type: string
+        revision:
+          type: string
+        platform:
+          type: string
+        url:
+          type: string
+        recommended:
+          type: boolean
+    BrowserVersions:
+      type: object
+      additionalProperties: false
+      required: [source, platform, supported, fetched_at, items]
+      properties:
+        source:
+          type: string
+        platform:
+          type: string
+        supported:
+          type: boolean
+        fetched_at:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BrowserVersionItem'
+    BrowserDownloadRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        source:
+          enum: [npmmirror, official, custom]
+        version:
+          type: string
+        channel:
+          type: string
+        download_url:
+          type: string
+        sha256:
+          type: string
+        apply:
+          type: boolean
+    BrowserProbeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        browser_path:
+          type: string
+    BrowserProbeResult:
+      type: object
+      additionalProperties: false
+      required: [executable, resolved_path, product]
+      properties:
+        executable:
+          type: string
+        resolved_path:
+          type: string
+        product:
+          type: string
+        revision:
+          type: string
+        user_agent:
+          type: string
+        js_version:
+          type: string
+    BrowserApplyRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        browser_path:
+          type: string
+        browser_version:
+          type: string
+    BrowserApplyResult:
+      type: object
+      additionalProperties: false
+      required: [applied, live_enabled, browser_path, browser_version, settings]
+      properties:
+        applied:
+          type: boolean
+        live_enabled:
+          type: boolean
+        browser_path:
+          type: string
+        browser_version:
+          type: string
+        settings:
+          $ref: '#/components/schemas/SettingsDocument'
     ProviderRequest:
       type: object
       required:

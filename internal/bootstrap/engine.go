@@ -46,6 +46,7 @@ type Engine struct {
 	Players     *player.Service
 	Inventory   *inventory.Service
 	Renderer    *rendering.Service
+	Browser     *rendering.BrowserManager
 	Plugins     *extension.Manager
 	Updates     *updating.Service
 	WebUI       *webui.Service
@@ -113,6 +114,10 @@ func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, d
 		browserPath = config.ResolvePath(dir, browserPath)
 	}
 	e.Renderer, err = rendering.New(ctx, dir, rendering.Options{BrowserPath: browserPath, BrowserVersion: cfg.Rendering.BrowserVersion, Concurrency: cfg.Rendering.Concurrency, QueueSize: cfg.Rendering.QueueSize, Timeout: time.Duration(cfg.Rendering.TimeoutSeconds) * time.Second})
+	if err != nil {
+		return nil, err
+	}
+	e.Browser, err = rendering.NewBrowserManager(ctx, dir, e.Renderer, cs, e.Events.Publish)
 	if err != nil {
 		return nil, err
 	}
@@ -284,6 +289,9 @@ func (e *Engine) Close() {
 		}
 		if e.Plugins != nil {
 			e.Plugins.Close()
+		}
+		if e.Browser != nil {
+			e.Browser.Close()
 		}
 		if e.Renderer != nil {
 			e.Renderer.Close()

@@ -29,6 +29,59 @@ type Browser struct {
 	Version    string
 }
 
+// ProbeResult contains the exact CDP Browser.getVersion output for an executable.
+type ProbeResult struct {
+	Product   string `json:"product"`
+	Revision  string `json:"revision"`
+	UserAgent string `json:"user_agent"`
+	JSVersion string `json:"js_version"`
+}
+
+func startContext(ctx context.Context, executable string) (context.Context, context.CancelFunc) {
+	opts := append([]chromedp.ExecAllocatorOption{}, chromedp.DefaultExecAllocatorOptions[:]...)
+	opts = append(opts, chromedp.ExecPath(executable), chromedp.Flag("allow-file-access-from-files", false), chromedp.Flag("no-sandbox", false), chromedp.Flag("disable-extensions", true), chromedp.ModifyCmdFunc(hideWindow))
+	allocCtx, allocCancel := chromedp.NewExecAllocator(ctx, opts...)
+	chromeCtx, chromeCancel := chromedp.NewContext(allocCtx)
+	return chromeCtx, func() {
+		chromeCancel()
+		allocCancel()
+	}
+}
+
+// Probe starts a temporary headless browser instance with the same sandbox-safe
+// flags used for rendering and reads the exact CDP Browser.getVersion metadata.
+func Probe(ctx context.Context, executable string) (ProbeResult, error) {
+	info, err := os.Stat(executable)
+	if err != nil || !info.Mode().IsRegular() {
+		return ProbeResult{}, errors.New("browser executable not found")
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	chromeCtx, stopChrome := startContext(probeCtx, executable)
+	defer stopChrome()
+	var result ProbeResult
+	err = chromedp.Run(chromeCtx, chromedp.ActionFunc(func(ctx context.Context) error {
+		_, product, revision, userAgent, jsVersion, err := browser.GetVersion().Do(ctx)
+		if err != nil {
+			return err
+		}
+		result = ProbeResult{
+			Product:   strings.TrimSpace(product),
+			Revision:  strings.TrimSpace(revision),
+			UserAgent: strings.TrimSpace(userAgent),
+			JSVersion: strings.TrimSpace(jsVersion),
+		}
+		return nil
+	}))
+	if err != nil {
+		return ProbeResult{}, err
+	}
+	if result.Product == "" {
+		return ProbeResult{}, errors.New("browser returned empty product version")
+	}
+	return result, nil
+}
+
 func (b Browser) Capture(ctx context.Context, dir string, manifest render.Manifest, request render.Request) ([]byte, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -69,12 +122,8 @@ func (b Browser) Capture(ctx context.Context, dir string, manifest render.Manife
 	})}
 	defer assets.Close()
 	go func() { _ = assets.Serve(listener) }()
-	opts := append([]chromedp.ExecAllocatorOption{}, chromedp.DefaultExecAllocatorOptions[:]...)
-	opts = append(opts, chromedp.ExecPath(b.Executable), chromedp.Flag("allow-file-access-from-files", false), chromedp.Flag("no-sandbox", false), chromedp.Flag("disable-extensions", true), chromedp.ModifyCmdFunc(hideWindow))
-	allocCtx, allocCancel := chromedp.NewExecAllocator(ctx, opts...)
-	defer allocCancel()
-	chromeCtx, chromeCancel := chromedp.NewContext(allocCtx)
-	defer chromeCancel()
+	chromeCtx, stopChrome := startContext(ctx, b.Executable)
+	defer stopChrome()
 	// This context owns exactly one process and page. Cancellation releases both;
 	// a failed browser is replaced naturally by the next job.
 	chromedp.ListenTarget(chromeCtx, func(event any) {

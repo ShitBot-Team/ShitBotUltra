@@ -66,7 +66,39 @@ func New(ctx context.Context, dir string, options Options) (*Service, error) {
 	return &Service{Catalog: catalog, ctx: ctx, cancel: cancel, options: options, dir: cache, slots: make(chan struct{}, options.Concurrency), queue: make(chan struct{}, options.QueueSize+options.Concurrency), providers: map[string]render.DataProvider{}}, nil
 }
 
-func (s *Service) Enabled() bool { return s.options.BrowserPath != "" }
+func (s *Service) Enabled() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.options.BrowserPath != "" && s.options.BrowserVersion != ""
+}
+
+func (s *Service) BrowserInfo() (string, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.options.BrowserPath, s.options.BrowserVersion
+}
+
+func (s *Service) SetBrowser(executable, version string) error {
+	executable = strings.TrimSpace(executable)
+	version = strings.TrimSpace(version)
+	if (executable == "") != (version == "") {
+		return errors.New("browser path and exact browser_version must be set or cleared together")
+	}
+	if executable != "" {
+		info, err := os.Stat(executable)
+		if err != nil || !info.Mode().IsRegular() {
+			return errors.New("renderer requires an existing browser executable")
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return fault.New("UNAVAILABLE", "渲染服务已停止")
+	}
+	s.options.BrowserPath = executable
+	s.options.BrowserVersion = version
+	return nil
+}
 func (s *Service) RegisterProvider(id string, provider render.DataProvider) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -103,13 +135,16 @@ func (s *Service) Provider(ctx context.Context, id string, request json.RawMessa
 }
 
 func (s *Service) Render(ctx context.Context, request render.Request) (render.Result, error) {
-	if !s.Enabled() {
-		return render.Result{}, fault.New("RENDERER_UNAVAILABLE", "尚未配置 Chromium 路径和固定版本")
-	}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return render.Result{}, fault.New("UNAVAILABLE", "渲染服务已停止")
+	}
+	browserPath := s.options.BrowserPath
+	browserVersion := s.options.BrowserVersion
+	if browserPath == "" || browserVersion == "" {
+		s.mu.Unlock()
+		return render.Result{}, fault.New("RENDERER_UNAVAILABLE", "尚未配置 Chromium 路径和固定版本")
 	}
 	s.wg.Add(1)
 	s.mu.Unlock()
@@ -186,7 +221,7 @@ func (s *Service) Render(ctx context.Context, request render.Request) (render.Re
 	if err := Dimensions(request.Width, request.Height, request.Scale, request.Format); err != nil {
 		return render.Result{}, fault.New("INVALID_INPUT", err.Error())
 	}
-	output, err := (chromium.Browser{Executable: s.options.BrowserPath, Version: s.options.BrowserVersion}).Capture(ctx, dir, manifest, request)
+	output, err := (chromium.Browser{Executable: browserPath, Version: browserVersion}).Capture(ctx, dir, manifest, request)
 	if err != nil {
 		return render.Result{}, fault.New("RENDER_FAILED", "浏览器渲染未完成，请检查版本、模板 ready 调用和任务时限")
 	}

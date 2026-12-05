@@ -79,3 +79,24 @@ export interface TaskRun {
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'unknown' | 'skipped' | 'canceled';
   error_code: string; message: string;
 }
+export type BrowserSourceID = 'npmmirror' | 'official' | 'custom';
+export interface BrowserSourceInfo { id: BrowserSourceID; name: string; recommended: boolean }
+export interface ManagedBrowserInfo {
+  installed: boolean; version?: string; channel?: string; platform: string; source?: string;
+  executable?: string; resolved_executable?: string; browser_version?: string; sha256?: string; size?: number; installed_at?: string;
+}
+export interface BrowserTaskState {
+  phase: 'idle' | 'downloading' | 'extracting' | 'probing' | 'ready' | 'failed' | 'canceled';
+  source?: string; version?: string; channel?: string; download_url?: string;
+  downloaded_bytes: number; total_bytes: number; progress: number; message?: string; error?: string; updated_at?: string;
+}
+export interface BrowserState {
+  platform: string; supported: boolean; runtime_enabled: boolean;
+  runtime_browser_path?: string; runtime_browser_version?: string;
+  configured_browser_path?: string; configured_browser_version?: string;
+  managed: ManagedBrowserInfo; task: BrowserTaskState; sources: BrowserSourceInfo[];
+}
+export interface BrowserVersionItem { version: string; channel?: string; revision?: string; platform: string; url: string; recommended?: boolean }
+export interface BrowserVersions { source: string; platform: string; supported: boolean; fetched_at: string; items: BrowserVersionItem[] }
+export interface BrowserProbeResult { executable: string; resolved_path: string; product: string; revision?: string; user_agent?: string; js_version?: string }
+export interface BrowserApplyResult { applied: boolean; live_enabled: boolean; browser_path: string; browser_version: string; settings: SettingsDocument }
