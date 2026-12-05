@@ -247,6 +247,44 @@ func TestCheckSelectionHeadersDigestAndErrors(t *testing.T) {
 		}
 	})
 
+	t.Run("falls back to SHA256SUMS.txt when SHA256SUMS is absent", func(t *testing.T) {
+		col := newEventCollector()
+		svc, err := New(context.Background(), t.TempDir(), defaultTestOptions(nil), backup, col.publish)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer svc.Close()
+
+		payload := []byte("release-binary-v1.11.0")
+		sumHex := sha256Hex(payload)
+
+		injectMockHandler(svc, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Host + r.URL.Path {
+			case "api.github.com/repos/ShitBot-Team/ShitBotUltra-CLI/releases":
+				releases := []remoteRelease{{
+					Tag: "v1.11.0",
+					Assets: []remoteAsset{
+						{Name: "shitbotultra-1.11.0-windows-amd64.zip", URL: "https://github.com/ShitBot-Team/ShitBotUltra-CLI/releases/download/v1.11.0/shitbotultra-1.11.0-windows-amd64.zip", Size: int64(len(payload))},
+						{Name: "SHA256SUMS.txt", URL: "https://github.com/ShitBot-Team/ShitBotUltra-CLI/releases/download/v1.11.0/SHA256SUMS.txt", Size: 128},
+					},
+				}}
+				_ = json.NewEncoder(w).Encode(releases)
+			case "github.com/ShitBot-Team/ShitBotUltra-CLI/releases/download/v1.11.0/SHA256SUMS.txt":
+				_, _ = fmt.Fprintf(w, "%s  shitbotultra-1.11.0-windows-amd64.zip\n", sumHex)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+
+		st, err := svc.Check(context.Background())
+		if err != nil {
+			t.Fatalf("Check with SHA256SUMS.txt failed: %v", err)
+		}
+		if st.Release == nil || st.Release.Version != "v1.11.0" || st.Release.SHA256 != sumHex {
+			t.Fatalf("unexpected release from SHA256SUMS.txt: %+v", st.Release)
+		}
+	})
+
 	t.Run("prereleases enabled and non-available when up-to-date", func(t *testing.T) {
 		col := newEventCollector()
 		opts := defaultTestOptions(nil)

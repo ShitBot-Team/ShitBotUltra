@@ -52,8 +52,7 @@ func startContext(ctx context.Context, executable string) (context.Context, cont
 // Probe starts a temporary headless browser instance with the same sandbox-safe
 // flags used for rendering and reads the exact CDP Browser.getVersion metadata.
 func Probe(ctx context.Context, executable string) (ProbeResult, error) {
-	info, err := os.Stat(executable)
-	if err != nil || !info.Mode().IsRegular() {
+	if !securefs.IsExecutableFile(executable) {
 		return ProbeResult{}, errors.New("browser executable not found")
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -61,7 +60,7 @@ func Probe(ctx context.Context, executable string) (ProbeResult, error) {
 	chromeCtx, stopChrome := startContext(probeCtx, executable)
 	defer stopChrome()
 	var result ProbeResult
-	err = chromedp.Run(chromeCtx, chromedp.ActionFunc(func(ctx context.Context) error {
+	err := chromedp.Run(chromeCtx, chromedp.ActionFunc(func(ctx context.Context) error {
 		_, product, revision, userAgent, jsVersion, err := browser.GetVersion().Do(ctx)
 		if err != nil {
 			return err

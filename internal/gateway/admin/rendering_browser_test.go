@@ -128,7 +128,7 @@ func TestRenderingBrowserAdminEndpoints(t *testing.T) {
 
 	// Apply requires If-Match ETag and rejects stale revisions.
 	fakeBrowser := filepath.Join(dir, "custom-browser.exe")
-	if err := os.WriteFile(fakeBrowser, []byte("stub"), 0o600); err != nil {
+	if err := os.WriteFile(fakeBrowser, []byte("stub"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	rec = doAdminJSON(t, h, http.MethodPost, "/api/v1/rendering/browser/apply", token, "", map[string]string{

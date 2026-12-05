@@ -297,9 +297,8 @@ func (m *BrowserManager) Probe(ctx context.Context, rawPath string) (BrowserProb
 		input = managed.Executable
 	}
 	resolved := config.ResolvePath(m.baseDir, input)
-	info, err := os.Stat(resolved)
-	if err != nil || !info.Mode().IsRegular() {
-		return BrowserProbeResponse{}, fault.New("INVALID_INPUT", "指定的浏览器可执行文件不存在或不是常规文件")
+	if !securefs.IsExecutableFile(resolved) {
+		return BrowserProbeResponse{}, fault.New("INVALID_INPUT", "指定的浏览器可执行文件不存在、不是常规文件或缺少执行权限")
 	}
 	probed, err := m.probeFn(ctx, resolved)
 	if err != nil {
@@ -331,9 +330,8 @@ func (m *BrowserManager) Apply(inputPath, browserVersion, revision string) (Brow
 		return BrowserApplyResult{}, fault.New("INVALID_INPUT", "浏览器路径与精确版本必须同时填写")
 	}
 	resolved := config.ResolvePath(m.baseDir, path)
-	info, err := os.Stat(resolved)
-	if err != nil || !info.Mode().IsRegular() {
-		return BrowserApplyResult{}, fault.New("INVALID_INPUT", "浏览器可执行文件不存在或不是常规文件")
+	if !securefs.IsExecutableFile(resolved) {
+		return BrowserApplyResult{}, fault.New("INVALID_INPUT", "浏览器可执行文件不存在、不是常规文件或缺少执行权限")
 	}
 	storedPath := m.preferredConfigPath(resolved)
 	var savedDoc config.Document
@@ -448,8 +446,7 @@ func (m *BrowserManager) readManagedLocked(platform string) ManagedBrowserInfo {
 		return info
 	}
 	resolved := config.ResolvePath(m.baseDir, stored.Executable)
-	stat, err := os.Stat(resolved)
-	if err != nil || !stat.Mode().IsRegular() || !isPathInside(m.installRoot, resolved) {
+	if !securefs.IsExecutableFile(resolved) || !isPathInside(m.installRoot, resolved) {
 		return info
 	}
 	stored.Installed = true

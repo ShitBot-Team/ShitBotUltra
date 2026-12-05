@@ -61,3 +61,10 @@ func AtomicWrite(path string, data []byte) error {
 	}
 	return replace(tmp, path)
 }
+
+// IsExecutableFile reports whether path exists as a regular file and is executable
+// under the host platform's permission model.
+func IsExecutableFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && isExecutableMode(info.Mode())
+}

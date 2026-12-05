@@ -24,6 +24,15 @@ func TestProbeRejectsMissingOrInvalidExecutables(t *testing.T) {
 	if _, err := Probe(ctx, dummy); err == nil {
 		t.Fatal("expected error when executable is not a valid Chromium binary")
 	}
+	if runtime.GOOS != "windows" {
+		nonExec := filepath.Join(dir, "non-exec-browser")
+		if err := os.WriteFile(nonExec, []byte("#!/bin/sh\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Probe(ctx, nonExec); err == nil {
+			t.Fatal("expected error when browser executable lacks execute permission")
+		}
+	}
 }
 
 func TestPlatformAllocatorOptions(t *testing.T) {

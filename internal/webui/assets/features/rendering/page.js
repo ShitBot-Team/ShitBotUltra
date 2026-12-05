@@ -259,8 +259,8 @@ export default definePage(context => {
             state.source === 'custom'
               ? grid([
                 field('HTTPS ZIP 下载地址 *', state.customURL, value => state.customURL = value, {
-                  placeholder: 'https://example.com/chrome-headless-shell-win64.zip',
-                  hint: '仅允许安全 HTTPS 地址；需包含 chrome-headless-shell 可执行文件。'
+                  placeholder: 'https://example.com/chrome-headless-shell-linux64.zip',
+                  hint: '仅允许安全 HTTPS 地址；需包含对应平台的 chrome-headless-shell 可执行文件。'
                 }),
                 field('版本标识（可选）', state.version, value => state.version = value, {
                   placeholder: '142.0.7444.59 或 custom'
@@ -312,7 +312,7 @@ export default definePage(context => {
           help('如果不使用上方托管 ChromeHeadlessShell，也可以填写本机 Chrome / Chromium 路径并点击“探测浏览器版本”自动识别精确 product 字符串。'),
           grid([
             field('浏览器可执行文件路径', rendering.browser_path, value => rendering.browser_path = value, {
-              placeholder: 'data/browsers/.../chrome-headless-shell.exe 或系统 Chrome 路径',
+              placeholder: 'data/browsers/.../chrome-headless-shell 或系统 Chrome / Chromium 路径',
               hint: '支持绝对路径或相对 Core 配置目录的相对路径。'
             }),
             field('浏览器精确版本', rendering.browser_version, value => rendering.browser_version = value, {

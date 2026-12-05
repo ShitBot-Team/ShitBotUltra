@@ -22,7 +22,7 @@
 
 前往 [GitHub Releases](https://github.com/ShitBot-Team/ShitBotUltra/releases) 即可一站获取最新版：
 
-- **Core 独立程序**（Windows `x64` / `arm64`，Linux `amd64` / `arm64`）
+- **Core 独立程序**（Windows `x64` / `arm64`，Linux `amd64` / `arm64`，macOS `amd64` / `arm64`）
 - **CLI 命令行宿主**（`ShitBotUltra-CLI` 最新构建归档）
 - **Desktop 桌面控制台**（Windows `ShitBotUltra-Desktop` 精简版与独立版最新构建归档）
 
@@ -33,7 +33,7 @@
 ## 3 分钟快速上手
 
 1. 从 [GitHub Releases](https://github.com/ShitBot-Team/ShitBotUltra/releases) 下载对应系统的 `ShitBotUltra-Core` 压缩包并解压（或直接下载 Desktop 桌面端）。
-2. 启动 Core（Windows 可双击或终端运行，Linux 解压后赋予执行权限运行）：
+2. 启动 Core（Windows 可双击或终端运行，Linux / macOS 解压后赋予执行权限运行）：
 
 ```bash
 ./ShitBotUltra-Core serve

@@ -398,3 +398,37 @@ func TestBrowserManagerCancelDuringDownload(t *testing.T) {
 		t.Fatalf("expected final phase canceled, got %+v", st.Task)
 	}
 }
+
+func TestBrowserArchiveHelpersAndSymlinkContainment(t *testing.T) {
+	if !isLikelyExecutable("chrome-headless-shell") || !isLikelyExecutable("libvulkan.so.1") || !isLikelyExecutable("libEGL.dylib") {
+		t.Fatal("expected Linux and macOS runtime binaries/shared libraries to be marked executable")
+	}
+
+	root := t.TempDir()
+	nested := filepath.Join(root, "pkg", "Chromium.app", "Contents", "MacOS", "chrome-headless-shell")
+	if err := os.MkdirAll(filepath.Dir(nested), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nested, []byte("bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	found, err := findExecutable(root, "chrome-headless-shell")
+	if err != nil {
+		t.Fatalf("expected depth-4 executable to be found, got %v", err)
+	}
+	if found != nested {
+		t.Fatalf("findExecutable = %q, want %q", found, nested)
+	}
+
+	realRoot := filepath.Join(root, "real-install")
+	if err := os.MkdirAll(realRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	aliasRoot := filepath.Join(root, "alias-install")
+	if err := os.Symlink(realRoot, aliasRoot); err == nil {
+		missingTarget := filepath.Join(aliasRoot, "142", "chrome-headless-shell")
+		if !isPathInside(realRoot, missingTarget) {
+			t.Fatalf("expected symlinked missing child %q to resolve inside %q", missingTarget, realRoot)
+		}
+	}
+}

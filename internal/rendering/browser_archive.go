@@ -95,8 +95,10 @@ func extractZipEntry(ctx context.Context, f *zip.File, dest string) (int64, erro
 func isLikelyExecutable(name string) bool {
 	lower := strings.ToLower(name)
 	return lower == "chrome-headless-shell" || lower == "chrome-headless-shell.exe" ||
-		lower == "chrome_crashpad_handler" || strings.HasSuffix(lower, ".so") ||
-		strings.Contains(lower, ".so.") || strings.HasSuffix(lower, ".dylib")
+		lower == "chrome_crashpad_handler" || lower == "chrome-sandbox" ||
+		lower == "chrome" || lower == "chromium" ||
+		strings.HasSuffix(lower, ".so") || strings.Contains(lower, ".so.") ||
+		strings.HasSuffix(lower, ".dylib")
 }
 
 func findExecutable(root, exeName string) (string, error) {
@@ -118,7 +120,7 @@ func findExecutableRelative(root, exeName string) string {
 		if relErr != nil || !filepath.IsLocal(rel) {
 			return nil
 		}
-		if depth := strings.Count(filepath.ToSlash(rel), "/"); depth <= 3 && depth < bestDepth {
+		if depth := strings.Count(filepath.ToSlash(rel), "/"); depth <= 4 && depth < bestDepth {
 			best = rel
 			bestDepth = depth
 		}
@@ -143,13 +145,48 @@ func sanitizeDirSegment(value string) string {
 }
 
 func isPathInside(root, target string) bool {
-	absRoot, err1 := filepath.Abs(root)
-	absTarget, err2 := filepath.Abs(target)
+	absRoot, err1 := resolveComparablePath(root)
+	absTarget, err2 := resolveComparablePath(target)
 	if err1 != nil || err2 != nil {
 		return false
 	}
 	rel, err := filepath.Rel(absRoot, absTarget)
 	return err == nil && rel != "." && filepath.IsLocal(rel)
+}
+
+func resolveComparablePath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return abs, nil
+	}
+	tail := ""
+	cur := abs
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return abs, nil
+		}
+		base := filepath.Base(cur)
+		if tail == "" {
+			tail = base
+		} else {
+			tail = filepath.Join(base, tail)
+		}
+		cur = parent
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			if tail == "" {
+				return resolved, nil
+			}
+			return filepath.Join(resolved, tail), nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return abs, nil
+		}
+	}
 }
 
 func formatBytes(n int64) string {

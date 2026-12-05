@@ -260,15 +260,23 @@ func (s *Service) check(ctx context.Context) (sdk.Release, string, error) {
 	}
 	hash := strings.TrimPrefix(chosen.Digest, "sha256:")
 	if chosen.Digest == "" {
-		var sums *remoteAsset
+		var sums, sumsTxt *remoteAsset
 		for i := range selected.Assets {
-			if selected.Assets[i].Name != "SHA256SUMS" {
-				continue
+			switch selected.Assets[i].Name {
+			case "SHA256SUMS":
+				if sums != nil {
+					return release, "", fault.New("INVALID_RESPONSE", "存在重复摘要清单")
+				}
+				sums = &selected.Assets[i]
+			case "SHA256SUMS.txt":
+				if sumsTxt != nil {
+					return release, "", fault.New("INVALID_RESPONSE", "存在重复摘要清单")
+				}
+				sumsTxt = &selected.Assets[i]
 			}
-			if sums != nil {
-				return release, "", fault.New("INVALID_RESPONSE", "存在重复摘要清单")
-			}
-			sums = &selected.Assets[i]
+		}
+		if sums == nil {
+			sums = sumsTxt
 		}
 		if sums == nil || !s.releaseAsset(sums.URL, selected.Tag, sums.Name) {
 			return release, "", fault.New("UPDATE_UNAVAILABLE", "资产缺少 SHA-256")

@@ -16,6 +16,10 @@ func restrict(path string, dir bool) error {
 	return os.Chmod(path, 0600)
 }
 
+func isExecutableMode(mode os.FileMode) bool {
+	return mode.IsRegular() && mode.Perm()&0o111 != 0
+}
+
 func replace(src, dst string) error {
 	if err := os.Rename(src, dst); err != nil {
 		return err

@@ -57,8 +57,7 @@ func New(ctx context.Context, dir string, options Options) (*Service, error) {
 		return nil, errors.New("invalid render limits")
 	}
 	if options.BrowserPath != "" {
-		info, err := os.Stat(options.BrowserPath)
-		if err != nil || !info.Mode().IsRegular() || options.BrowserVersion == "" {
+		if !securefs.IsExecutableFile(options.BrowserPath) || options.BrowserVersion == "" {
 			return nil, errors.New("renderer requires an existing browser executable and exact browser_version")
 		}
 	}
@@ -85,8 +84,7 @@ func (s *Service) SetBrowser(executable, version string) error {
 		return errors.New("browser path and exact browser_version must be set or cleared together")
 	}
 	if executable != "" {
-		info, err := os.Stat(executable)
-		if err != nil || !info.Mode().IsRegular() {
+		if !securefs.IsExecutableFile(executable) {
 			return errors.New("renderer requires an existing browser executable")
 		}
 	}

@@ -13,6 +13,8 @@ ShitBotUltra Core 通过托管独立 Chromium 进程把 HTML/CSS 模板渲染为
 1. **WebUI 一键托管下载（推荐）**：进入 **系统与维护 -> 渲染配置**，选择数据源（`npmmirror` 国内镜像、`official` Chrome for Testing 官方源或自定义 HTTPS ZIP 直链）与版本，点击下载即可自动完成压缩包校验、解压至 `data/browsers/chrome-headless-shell/`、CDP `Browser.getVersion()` 探测并热生效，无需手动配置版本号或重启进程。
 2. **使用本机已有浏览器**：填写本机 Chrome / Chromium 可执行文件路径后，使用探测按钮获取精确 `product/version`（例如 `HeadlessChrome/...` 或 `Chrome/...`），保存应用即可生效。手工编辑 `config.yaml` 时同样必须保证路径与 `browser_version` 完全匹配。
 
+> 平台说明：Chrome for Testing 官方源提供 Windows（`win64` / `win32`）、Linux `amd64`（`linux64`）与 macOS（`mac-x64` / `mac-arm64`）托管构建；**Linux `arm64`** 请安装系统 Chromium / Chrome 并配置 `browser_path`。无头 Linux 服务器 / 容器运行渲染时，需确保系统已安装 Chromium 依赖的共享库与中文字体包（如 Noto CJK / 思源黑体）及 `fontconfig`；Ubuntu 24.04+ 或受限容器环境还需支持 Chromium sandbox user namespaces。
+
 ---
 
 ## 内置与自定义模板

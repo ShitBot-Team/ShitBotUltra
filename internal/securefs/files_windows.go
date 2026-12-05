@@ -1,6 +1,14 @@
 package securefs
 
-import "golang.org/x/sys/windows"
+import (
+	"os"
+
+	"golang.org/x/sys/windows"
+)
+
+func isExecutableMode(mode os.FileMode) bool {
+	return mode.IsRegular()
+}
 
 func restrict(path string, dir bool) error {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()

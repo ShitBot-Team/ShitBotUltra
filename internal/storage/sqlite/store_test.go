@@ -27,8 +27,8 @@ func TestDSN(t *testing.T) {
 		},
 		{
 			name: "special characters escaped",
-			path: "/tmp/my dir/db#1.sqlite",
-			want: "file:///tmp/my%20dir/db%231.sqlite",
+			path: "/tmp/my dir/db#1?v=2.sqlite",
+			want: "file:///tmp/my%20dir/db%231%3Fv=2.sqlite",
 		},
 	}
 	for _, tc := range tests {
