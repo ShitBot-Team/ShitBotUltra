@@ -1,5 +1,5 @@
-# 接入示例：先通过管理页创建下面引用的凭据，再填写真实账号 / 群号。
-# 不覆盖首次启动生成的 admin.token。这里没有可直接使用的默认密码。
+# 接入示例：首次启动会自动创建默认凭据 admin123（建议在 WebUI 或 Desktop 中及时修改；开放公网监听时必须先修改）。
+# 不覆盖已存在的 secrets/admin.token。这里不建议在公网环境直接使用示例中的未更换口令。
 config_version: 1
 webui: true
 http:
@@ -34,6 +34,16 @@ connections:
 #    options:
 #      sandbox: false
 #      intents: 33554432                 # GROUP_AND_C2C_EVENT；频道按 docs/qqofficial.md 添加
+#      shard: [0, 1]
+# Discord 接入示例见 docs/discord.md：
+#  - id: dc-bot
+#    type: discord
+#    enabled: true
+#    endpoint: ''
+#    token: file:discord.token
+#    account_id: '123456789012345678'    # Discord 开发者后台 Application / Bot ID
+#    options:
+#      intents: 37377                    # GUILDS | GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT
 #      shard: [0, 1]
 nodes:
   - id: survival

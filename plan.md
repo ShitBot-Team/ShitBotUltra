@@ -1,15 +1,15 @@
 # ShitBotUltra Core 计划
 
-更新日期：2026-11-29。状态：Core 已有源码实现并补齐管理流程，本轮新增 QQ 官方适配并完善 WebUI；当前仅完成静态审查与补丁应用检查，未构建、测试或联调。其他四个仓库的交付状态不能从 Core 推断。[实现状态](docs/implementation-status.md)列出当前范围与后续工作，本文保留跨仓库职责及计划索引。
+更新日期：2026-12-05。状态：Core 已完成 Go 服务主体、OneBot v11 / QQ 官方 / Discord 三种独立适配器、`admin123` 首启与公网强改密安全策略、弹窗式 WebUI 管理、ShitBot 扩展迁移（含时长与背包快照）及单元 / 集成测试（`go test ./...` 全部通过）。CLI、MC API、Minecraft 插件三大独立仓库及真实游戏 / 机器人环境联调按各自仓库推进，详情见 [实现状态](docs/implementation-status.md)。
 
 ## 本仓库职责
 
 - Go Core：账号绑定、白名单、消息路由、群命令、玩家资料、背包存储、通知与图片任务。
-- 独立机器人适配器框架：OneBot v11 与 QQ 官方机器人，后续 Discord；Minecraft Bridge 与统一管理 HTTP API / SSE。
+- 独立机器人适配器框架：OneBot v11、QQ 官方机器人与 Discord 均已提供内置独立实现，对外保留 `sdk/adapter` 扩展接口；Minecraft Bridge 与统一管理 HTTP API / SSE。
 - 本地插件开发与导入接口，不建设插件市场；Core 托管 Chromium 图片模板与自定义渲染接口。
-- ShitBot 白名单单文件导入、多文件合并、冲突预览和导入记录。
+- 扩展 ShitBot 旧版迁移：在绑定/无账号白名单导入基础上，可选按开关安全迁移玩家累计在线时长（`shitbot_player_stats`）与历史背包快照（`shitbot_inventory_snapshots`，1–3 版编码解压与限额检查）。
 - 基于 GitHub Releases 的自动更新：CLI、Desktop、WebUI 提示及检查 / 升级入口，发行资源只核对 SHA-256。
-- Vue 3 管理页面，默认嵌入可直接执行的本地 ES modules；提供 TypeScript / Vite 优化打包入口，由 Core 宿主携带。
+- Vue 3 管理页面：默认嵌入可直接执行的本地 ES modules（现已重构为弹窗式创建/编辑体验、协议选择卡片、背包槽位视图与默认口令引导）；`web/` 目录另提供 TypeScript / Vite 优化打包入口。
 - 对外提供窄的 Go `runtime` 包供独立 CLI 托管，另提供适配器 SDK 等必要公开契约；业务实现保持在 `internal`。
 - 保存整个项目的协议契约、公共架构、贡献规范、许可说明和 Agent 规则。
 
@@ -27,17 +27,13 @@
 | [代理执行规范](AGENTS.md) | 五仓库共同工作约束；agent.md 仅作导航 |
 | [许可证说明](docs/licensing.md) | AGPL-3.0-only 和历史许可边界 |
 
-本轮继续完成 Core 控制台管理：新增统计与分区配置 API，将 WebUI 拆为独立功能模块并提供服务器、适配器、路由、命令、渲染等管理表单。实现细节见 [WebUI](docs/webui.md) 和 [开发说明](docs/webui-development.md)。依然未编译或运行测试。
+本轮已补齐默认 `admin123` 初始化与公网/WebUI 首进强改密策略（`PUT /api/v1/admin-token`）、`discord` 独立适配器（[Discord 说明](docs/discord.md)）、WebUI 全站弹窗式创建/编辑重构与扩展迁移能力，并通过 `go build ./...` 与 `go test ./...`。
 
 ## 接续工作顺序
 
-1. 维护者审阅并应用分模块补丁，再按自己的环境完成构建与验证。
-2. CLI 接入公开 runtime，提供日志、信号、就绪 URL 和符合安装方式的更新 Installer。
-3. 独立 MC API 与首个平台按 Bridge v1 完成登录拦截、在线快照、游戏动作和线程调度，随后进行 OneBot / 游戏端联调。
-4. Desktop 经管理 API 完成原生页面与启动 / 附加流程，复用 Core 业务与更新交接契约。
-5. 根据兼容记录验证 QQ 官方和其他平台，后续补齐 Discord、完整旧版迁移与统计，不将规划条目提前标为已实现。
-
-后续工作按维护者具体授权实施；本轮没有运行测试、构建或修改其他组件仓库。
+1. 在目标环境完成发布 tag 与 GitHub Releases 资产构建（供 Desktop Release 打包与在线自更新拉取）。
+2. 在各自独立仓库推进 `ShitBotUltra-CLI`、`ShitBotUltra-MC-API` 与 `ShitBotUltra-Minecraft` 的协议对接实现。
+3. 使用真实 OneBot、QQ 官方、Discord、Chromium 与 Minecraft 节点开展端到端联调验收。
 
 ## 其他仓库
 
