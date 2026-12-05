@@ -25,6 +25,8 @@ ARCHIVE_SUFFIXES = (
     ".deb",
     ".rpm",
     ".appimage",
+    ".dmg",
+    ".pkg",
 )
 IGNORED_EXACT = {"sha256sums", "sha256sums.txt"}
 

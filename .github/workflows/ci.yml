@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
 
@@ -41,7 +41,7 @@ jobs:
       - name: Run unit tests
         shell: bash
         run: |
-          if [ "${{ runner.os }}" = "Linux" ]; then
+          if [ "${{ runner.os }}" = "Linux" ] || [ "${{ runner.os }}" = "macOS" ]; then
             go test -race -count=1 ./...
           else
             go test -count=1 ./...
@@ -53,6 +53,48 @@ jobs:
           go run ./cmd/core --help
           go run ./cmd/core --version
           printf "config_version: 1\nwebui: true\nhttp:\n  listen: 127.0.0.1:17880\n  admin_token: file:admin.token\n" | go run ./cmd/core config validate --file -
+
+  cross-compile:
+    name: Cross-compile (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+          - goos: windows
+            goarch: arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Vet, build, and compile platform tests
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          go vet ./...
+          go build ./...
+          tmp="$(mktemp)"
+          trap 'rm -f "$tmp"' EXIT
+          go test -c ./cmd/core -o "$tmp"
+          go test -c ./internal/securefs -o "$tmp"
+          go test -c ./internal/rendering/chromium -o "$tmp"
 
   webui:
     name: WebUI TypeScript & Vite build
