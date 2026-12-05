@@ -961,7 +961,7 @@ func TestGojaFailuresTimeoutsDroppedAndCommandSwapGuard(t *testing.T) {
 
 		// Shorten worker timeout directly in white-box test so worker-level deadline triggers quickly.
 		mgr.mu.Lock()
-		mgr.workers["spin.plugin"].timeout = 60 * time.Millisecond
+		mgr.workers["spin.plugin"].timeout = 150 * time.Millisecond
 		mgr.mu.Unlock()
 
 		inv, ok := mgr.Command("spin", "route-1", "net-1")
@@ -975,8 +975,16 @@ func TestGojaFailuresTimeoutsDroppedAndCommandSwapGuard(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected timeout error from infinite JS loop")
 		}
-		// Check LastError recorded and worker recovered for subsequent call.
-		st, err := mgr.Get("spin.plugin")
+		// submit() may observe ctx.Done() microseconds before worker.run() finishes unwinding and records LastError.
+		var st Plugin
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			st, err = mgr.Get("spin.plugin")
+			if err == nil && st.LastError == "PLUGIN_CALLBACK_FAILED" {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 		if err != nil || st.LastError != "PLUGIN_CALLBACK_FAILED" {
 			t.Fatalf("expected LastError=PLUGIN_CALLBACK_FAILED, got %+v err=%v", st, err)
 		}
