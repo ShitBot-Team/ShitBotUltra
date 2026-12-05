@@ -82,7 +82,7 @@ commands: []
 # 定时任务默认关闭；配置与时点说明见 docs/tasks.md。
 tasks: []
 rendering:
-  # 路径及精确浏览器 product/version 必须一起填写；留空时使用文本回复。
+  # 可在 WebUI「渲染配置」中一键下载托管 ChromeHeadlessShell 或使用 CDP 探测，也可手动指定路径及浏览器 product/version；留空时使用文本回复。
   browser_path: ''
   browser_version: ''
   concurrency: 2
