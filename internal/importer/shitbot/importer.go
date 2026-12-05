@@ -197,16 +197,23 @@ func readSource(ctx context.Context, path string, source Source) ([]Row, error) 
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
+	var integrity string
+	if err := db.QueryRowContext(ctx, "PRAGMA quick_check(1)").Scan(&integrity); err != nil || integrity != "ok" {
+		return nil, errors.New("源数据库损坏或不是一致性副本")
+	}
+	hasShitBot, err := tableExists(ctx, db, "shitbot_schema")
+	if err != nil {
+		return nil, err
+	}
+	if !hasShitBot {
+		return readEasyBotSource(ctx, db, source)
+	}
 	var version int
 	if err := db.QueryRowContext(ctx, "SELECT version FROM shitbot_schema WHERE schema_key='main'").Scan(&version); err != nil {
 		return nil, errors.New("无法识别 ShitBot schema")
 	}
 	if version != 7 {
 		return nil, fmt.Errorf("暂不支持 ShitBot schema %d，仅接受 schema 7 的一致性副本", version)
-	}
-	var integrity string
-	if err := db.QueryRowContext(ctx, "PRAGMA quick_check(1)").Scan(&integrity); err != nil || integrity != "ok" {
-		return nil, errors.New("源数据库损坏或不是一致性副本")
 	}
 	rows, err := db.QueryContext(ctx, "SELECT id,player_name,COALESCE(player_uuid,''),COALESCE(qq_id,''),created_at,updated_at FROM shitbot_bindings ORDER BY id LIMIT ?", maxRows+1)
 	if err != nil {

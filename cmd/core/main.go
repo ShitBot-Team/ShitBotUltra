@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -51,13 +52,14 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 }
 
 func printHelp(w io.Writer) {
-	_, _ = fmt.Fprintf(w, "%s %s\n\nUsage:\n  ShitBotUltra-Core [serve] [--config-dir <directory>] [--webui | --no-webui]\n  ShitBotUltra-Core config validate [--config-dir <directory> | --file <path|->]\n  ShitBotUltra-Core --version\n  ShitBotUltra-Core --help\n", core.ComponentID, version)
+	_, _ = fmt.Fprintf(w, "%s %s\n\nUsage:\n  ShitBotUltra-Core [serve] [--config-dir <directory>] [--webui | --no-webui] [--debug]\n  ShitBotUltra-Core config validate [--config-dir <directory> | --file <path|->]\n  ShitBotUltra-Core --version\n  ShitBotUltra-Core --help\n", core.ComponentID, version)
 }
 
 func runServe(args []string) error {
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	useWebUI := flags.Bool("webui", false, "enable WebUI for this Core session")
 	noWebUI := flags.Bool("no-webui", false, "disable WebUI for this Core session")
+	debug := flags.Bool("debug", false, "enable verbose debug logs (without exposing secrets)")
 	configDir := flags.String("config-dir", defaultConfigDirectory(), "Core configuration directory")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -70,6 +72,9 @@ func runServe(args []string) error {
 	}
 
 	options := core.Options{ConfigDir: *configDir, Version: version}
+	if *debug {
+		options.Logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	}
 	if *useWebUI {
 		enabled := true
 		options.WebUI = &enabled

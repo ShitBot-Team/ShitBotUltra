@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ShitBot-Team/ShitBotUltra/blob/main/api/templates/v1/template.manifest.schema.json",
+  "title": "ShitBotUltra Image Template Manifest (v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "api_version",
+    "id",
+    "name",
+    "version",
+    "author",
+    "project_url",
+    "license",
+    "entry",
+    "width",
+    "height",
+    "scale",
+    "format"
+  ],
+  "properties": {
+    "api_version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "version": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$"
+    },
+    "author": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "project_url": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://"
+    },
+    "license": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "entry": {
+      "type": "string",
+      "pattern": "^(?!.*\\\\)(?!.*:)[a-zA-Z0-9_./-]+\\.[hH][tT][mM][lL]$"
+    },
+    "width": {
+      "type": "integer",
+      "minimum": 64,
+      "maximum": 4096
+    },
+    "height": {
+      "type": "integer",
+      "minimum": 64,
+      "maximum": 8192
+    },
+    "scale": {
+      "type": "number",
+      "minimum": 0.5,
+      "maximum": 3
+    },
+    "format": {
+      "enum": ["png", "jpeg"]
+    },
+    "data_schema": {
+      "type": "object",
+      "description": "Optional JSON Schema validated against render request data (<= 64 KiB; no external $ref)."
+    },
+    "attributions": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["project", "author", "url"],
+        "properties": {
+          "project": { "type": "string" },
+          "author": { "type": "string" },
+          "url": { "type": "string", "format": "uri", "pattern": "^https://" },
+          "revision": { "type": "string" },
+          "modified_at": { "type": "string" },
+          "changes": { "type": "string" }
+        }
+      }
+    }
+  }
+}

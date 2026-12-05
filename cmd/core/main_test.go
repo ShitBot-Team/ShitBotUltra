@@ -56,4 +56,11 @@ func TestCoreHelpVersionAndConfigValidate(t *testing.T) {
 	if err := runServe([]string{"--webui", "--no-webui"}); err == nil {
 		t.Fatal("expected conflicting webui flags to error")
 	}
+	out.Reset()
+	if err := run([]string{"help"}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("help subcommand failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "--debug") {
+		t.Fatalf("expected --debug documented in help output, got %q", out.String())
+	}
 }

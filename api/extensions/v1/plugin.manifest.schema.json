@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ShitBot-Team/ShitBotUltra/blob/main/api/extensions/v1/plugin.manifest.schema.json",
+  "title": "ShitBotUltra Extension Plugin Manifest (v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "api_version",
+    "id",
+    "name",
+    "version",
+    "author",
+    "project_url",
+    "license",
+    "entry",
+    "capabilities"
+  ],
+  "properties": {
+    "api_version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "version": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$"
+    },
+    "author": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "project_url": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://"
+    },
+    "license": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "entry": {
+      "type": "string",
+      "pattern": "^(?!.*\\\\)(?!.*:)[a-zA-Z0-9_./-]+\\.js$"
+    },
+    "capabilities": {
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "events",
+          "commands",
+          "timers",
+          "storage",
+          "bindings.read",
+          "bindings.write",
+          "players.read",
+          "inventory.read",
+          "messages.send",
+          "render.request",
+          "render.provider",
+          "game.chat.send",
+          "game.player.kick",
+          "game.command.execute",
+          "game.inventory.read",
+          "game.tps.read",
+          "game.permission.check",
+          "game.placeholder.resolve"
+        ]
+      }
+    },
+    "events": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "string"
+      }
+    },
+    "commands": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "arguments", "roles", "require_binding", "cooldown_seconds"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$",
+            "not": {
+              "enum": ["help", "bind", "unbind", "bindings", "online", "profile", "inventory", "tps"]
+            }
+          },
+          "arguments": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "string",
+              "maxLength": 512
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "require_binding": {
+            "type": "boolean"
+          },
+          "cooldown_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          }
+        }
+      }
+    },
+    "providers": {
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+      }
+    },
+    "tick_seconds": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 86400
+    },
+    "config_schema": {
+      "type": "object"
+    }
+  }
+}

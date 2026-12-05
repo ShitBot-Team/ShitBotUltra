@@ -281,7 +281,51 @@ paths:
         $ref: '#/components/requestBodies/Text'
       responses:
         '200':
-          $ref: '#/components/responses/Object'
+          description: Configuration validation succeeded
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [valid]
+                properties:
+                  valid:
+                    type: boolean
+        default:
+          $ref: '#/components/responses/Error'
+  /admin-token:
+    put:
+      operationId: updateAdminToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                new_token:
+                  type: string
+                  description: Required unless generate is true. Trimmed, 8–4096 UTF-8 bytes, must not equal admin123 or other credentials.
+                generate:
+                  type: boolean
+                  description: Generate a random high-entropy credential in place.
+      responses:
+        '200':
+          description: Admin token persisted to file:admin.token and updated live
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [updated, token, default_admin_token]
+                properties:
+                  updated:
+                    type: boolean
+                  token:
+                    type: string
+                  default_admin_token:
+                    type: boolean
         default:
           $ref: '#/components/responses/Error'
   /secrets:
@@ -1466,6 +1510,10 @@ components:
         last_error:
           type: string
         webui_enabled:
+          type: boolean
+        default_admin_token:
+          type: boolean
+        public_listener:
           type: boolean
     Upload:
       type: object

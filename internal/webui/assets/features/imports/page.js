@@ -65,7 +65,7 @@ export default definePage(context => {
       section(
         '导入源文件',
         [
-          help('选择旧 ShitBot schema 7 的一致性 SQLite 副本。单次可选择 1 至 8 个源文件；导入前必须预览，无账号白名单会保留。'),
+          help('支持旧 ShitBot schema 7 或 EasyBot SQLite 的一致性副本。单次可选择 1 至 8 个源文件；导入前必须预览，无账号白名单会保留。'),
           networkPicker(),
           upload(
             '上传 SQLite 副本',
