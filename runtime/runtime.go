@@ -58,7 +58,7 @@ func New(options Options) (*Runtime, error) {
 	}
 	factories := map[string]adapter.Factory{}
 	for kind, factory := range options.AdapterFactories {
-		if factory == nil || !adapter.ValidID(kind) || kind == "onebot.v11" || kind == "qq.official" {
+		if factory == nil || !adapter.ValidID(kind) || kind == "onebot.v11" || kind == "qq.official" || kind == "discord" {
 			return nil, fmt.Errorf("invalid or reserved adapter type %q", kind)
 		}
 		factories[kind] = factory

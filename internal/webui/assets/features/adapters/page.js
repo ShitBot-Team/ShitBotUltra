@@ -17,12 +17,25 @@ const types = [
     tag: 'QQ Official',
     subtitle: 'QQ 开放平台 AppID / AppSecret 官方群与频道接口',
     icon: 'shield'
+  },
+  {
+    id: 'discord',
+    title: 'Discord 机器人',
+    tag: 'Discord',
+    subtitle: 'Discord Bot Token · 频道、子区与私信 Gateway',
+    icon: 'link'
   }
 ];
 const intentOptions = [
   { value: 33554432, label: 'QQ群 @ 消息与 C2C 私聊' },
   { value: 1073741824, label: '频道 @ 消息（公域）' },
   { value: 4096, label: '频道私信' }
+];
+const discordIntentOptions = [
+  { value: 1, label: '服务器基础信息（GUILDS）' },
+  { value: 512, label: '频道消息事件（GUILD_MESSAGES）' },
+  { value: 4096, label: '私信消息事件（DIRECT_MESSAGES）' },
+  { value: 32768, label: '消息正文内容权限（MESSAGE_CONTENT）' }
 ];
 const stateLabels = { online: '已连接', connected: '已连接', connecting: '连接中', reconnecting: '重连中', offline: '未连接', stopped: '已停止' };
 const localID = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
@@ -37,8 +50,12 @@ function changeType(connection, type) {
   if (!type || type === connection.type) return;
   Object.assign(connection, {
     type, account_id: '', token: '', _rawSecret: '', _generateSecret: false, allow_insecure_remote: false,
-    endpoint: type === 'qq.official' ? '' : 'ws://127.0.0.1:3001',
-    options: type === 'qq.official' ? { sandbox: false, intents: 33554432 } : {}
+    endpoint: (type === 'qq.official' || type === 'discord') ? '' : 'ws://127.0.0.1:3001',
+    options: type === 'qq.official'
+      ? { sandbox: false, intents: 33554432 }
+      : type === 'discord'
+        ? { intents: 37377, shard: [0, 1] }
+        : {}
   });
 }
 
@@ -100,9 +117,36 @@ function officialFields(connection) {
   ];
 }
 
+function discordFields(connection) {
+  const options = connection.options || {};
+  const intents = options.intents === 0 ? 37377 : options.intents ?? 37377;
+  const changeOption = (key, value) => connection.options = { ...(connection.options || {}), [key]: value };
+  return [
+    h('div', { class: 'form-section' }, [
+      h('h3', 'Discord 应用设置'),
+      h('div', { class: 'choice-list' }, discordIntentOptions.map(item => check(item.label, hasIntent(intents, item.value), checked => {
+        const current = Number.isSafeInteger(intents) ? intents : 0;
+        changeOption('intents', current + (checked ? 1 : -1) * item.value);
+      }))),
+      help('默认勾选所需频道/私信与 Message Content 权限；请确保在 Discord Developer Portal 启用了 Message Content Intent。'),
+      h('details', [
+        h('summary', '高级连接设置'),
+        field('API 地址（留空使用官方默认值）', connection.endpoint, value => connection.endpoint = value, { placeholder: 'https://discord.com' }),
+        field('Gateway Intents 位掩码', options.intents ?? 37377, value => changeOption('intents', value), { type: 'number', min: 1, max: 2147483647, step: 1 }),
+        grid([
+          field('分片编号', options.shard?.[0] ?? 0, value => changeOption('shard', [value, options.shard?.[1] ?? 1]), { type: 'number', min: 0, step: 1 }),
+          field('分片总数', options.shard?.[1] ?? 1, value => changeOption('shard', [options.shard?.[0] ?? 0, value]), { type: 'number', min: 1, max: 1024, step: 1 })
+        ])
+      ])
+    ])
+  ];
+}
+
 function secretInputBlock(connection) {
   const isOfficial = connection.type === 'qq.official';
-  const label = isOfficial ? 'AppSecret / 凭据引用' : 'Access Token / 凭据引用';
+  const isDiscord = connection.type === 'discord';
+  const hideGen = isOfficial || isDiscord;
+  const label = isOfficial ? 'AppSecret / 凭据引用' : isDiscord ? 'Bot Token / 凭据引用' : 'Access Token / 凭据引用';
   const displayValue = connection._generateSecret
     ? '（保存时将自动生成 64 位随机密钥并保存为 file: 凭据）'
     : (connection._rawSecret || connection.token || '');
@@ -120,10 +164,10 @@ function secretInputBlock(connection) {
       }, {
         type: (connection._rawSecret && !connection._generateSecret) ? 'password' : 'text',
         readonly: !!connection._generateSecret,
-        placeholder: isOfficial ? '直接粘贴 32 位以上 AppSecret，或填写 file:qq-main.secret' : '直接填写密钥，填写 file:... 引用，或点右侧随机生成',
-        hint: '支持直接填写 32–4096 字符密钥（自动创建加密凭据文件）、填写 file:/env: 引用，或一键随机生成。'
+        placeholder: isOfficial ? '直接粘贴 32 位以上 AppSecret，或填写 file:qq-main.secret' : isDiscord ? '直接粘贴 Discord Bot Token，或填写 file:discord.token' : '直接填写密钥，填写 file:... 引用，或点右侧随机生成',
+        hint: '支持直接填写 32–4096 字符密钥（自动创建加密凭据文件）、填写 file:/env: 引用。'
       }),
-      !isOfficial ? h('button', {
+      !hideGen ? h('button', {
         type: 'button',
         onClick: () => {
           connection._generateSecret = !connection._generateSecret;
@@ -179,21 +223,32 @@ export default collectionPage({
           if (address.protocol !== 'https:' || address.username || address.password || address.search || address.hash || !['', '/'].includes(address.pathname)) throw new Error(`连接 ${connection.id} 的官方 API 地址需要 HTTPS 域名，不包含额外路径、凭据或查询参数`);
         }
       }
+      if (connection.type === 'discord') {
+        if (!/^[1-9][0-9]{5,22}$/.test(connection.account_id)) throw new Error(`连接 ${connection.id} 需要填写 Discord 机器人/应用数字 ID`);
+        const options = connection.options || {};
+        if (!Number.isSafeInteger(options.intents ?? 37377) || (options.intents ?? 37377) <= 0 || (options.intents ?? 37377) > 2147483647) throw new Error(`连接 ${connection.id} 的 Gateway Intents 需要为 1–2147483647 的整数`);
+        if (options.shard && (options.shard.length !== 2 || !Number.isInteger(options.shard[0]) || !Number.isInteger(options.shard[1]) || options.shard[0] < 0 || options.shard[1] < 1 || options.shard[1] > 1024 || options.shard[0] >= options.shard[1])) throw new Error(`连接 ${connection.id} 的分片编号需小于分片总数（1–1024），且从 0 开始`);
+        if (connection.endpoint) {
+          let address;
+          try { address = new URL(connection.endpoint); } catch { throw new Error(`连接 ${connection.id} 的 API 地址无效`); }
+          if (address.protocol !== 'https:' || address.username || address.password || address.search || address.hash || !['', '/'].includes(address.pathname)) throw new Error(`连接 ${connection.id} 的 Discord API 地址需要 HTTPS 域名`);
+        }
+      }
     }
   },
   modalTop: (connection, config, persisted, context, helpers) => typeSelectorCards(connection, persisted, helpers),
   fields: (connection, config, persisted) => [
     grid([
       field('连接 ID *', connection.id, value => connection.id = value, { readonly: persisted, placeholder: 'qq-main', hint: '用于消息路由引用；保存后保持稳定。' }),
-      field(connection.type === 'qq.official' ? '应用 AppID *' : '机器人 QQ 号 *', connection.account_id, value => connection.account_id = value, {
-        readonly: persisted && connection.type === 'qq.official',
-        placeholder: connection.type === 'qq.official' ? '开放平台中的数字 AppID' : '机器人数字 QQ 号',
-        hint: connection.type === 'qq.official' ? '作为官方身份作用域；更换应用需同时迁移相关路由。' : ''
+      field(connection.type === 'qq.official' ? '应用 AppID *' : connection.type === 'discord' ? '应用 / 机器人 ID *' : '机器人 QQ 号 *', connection.account_id, value => connection.account_id = value, {
+        readonly: persisted && (connection.type === 'qq.official' || connection.type === 'discord'),
+        placeholder: connection.type === 'qq.official' ? '开放平台中的数字 AppID' : connection.type === 'discord' ? 'Discord 开发者后台 Application ID' : '机器人数字 QQ 号',
+        hint: (connection.type === 'qq.official' || connection.type === 'discord') ? '作为平台身份作用域；更换应用需同时迁移相关路由。' : ''
       })
     ]),
     ...secretInputBlock(connection),
     check('启用此连接', connection.enabled, value => connection.enabled = value),
-    ...(connection.type === 'qq.official' ? officialFields(connection) : [
+    ...(connection.type === 'qq.official' ? officialFields(connection) : connection.type === 'discord' ? discordFields(connection) : [
       field('正向 WebSocket 地址 *', connection.endpoint, value => connection.endpoint = value, { placeholder: 'ws://127.0.0.1:3001', hint: '由 OneBot 实现（如 NapCat / Lagrange）提供。' }),
       check('允许远程明文连接 (ws)', connection.allow_insecure_remote, value => connection.allow_insecure_remote = value),
       help('本机连接可使用 ws；跨机器连接优先使用 wss。')

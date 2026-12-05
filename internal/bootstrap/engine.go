@@ -13,6 +13,7 @@ import (
 	"time"
 
 	bridge "github.com/ShitBot-Team/ShitBotUltra/api/bridge/v1"
+	"github.com/ShitBot-Team/ShitBotUltra/internal/adapter/discord"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/adapter/onebotv11"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/adapter/qqofficial"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/adapter/registry"
@@ -127,6 +128,9 @@ func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, d
 		return nil, err
 	}
 	if err := r.Register("qq.official", qqofficial.New); err != nil {
+		return nil, err
+	}
+	if err := r.Register("discord", discord.New); err != nil {
 		return nil, err
 	}
 	for kind, factory := range factories {

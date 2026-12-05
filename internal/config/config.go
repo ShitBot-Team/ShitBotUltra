@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ShitBot-Team/ShitBotUltra/internal/adapter/discord"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/adapter/qqofficial"
 	"github.com/ShitBot-Team/ShitBotUltra/sdk/adapter"
 	"gopkg.in/yaml.v3"
@@ -253,6 +254,11 @@ func (c Config) Validate() error {
 				return fmt.Errorf("connection %s: %w", conn.ID, err)
 			}
 		}
+		if conn.Type == "discord" {
+			if err := discord.ValidateConfig(adapter.Config{ID: conn.ID, AccountID: conn.AccountID, Endpoint: conn.Endpoint, Options: options}); err != nil {
+				return fmt.Errorf("connection %s: %w", conn.ID, err)
+			}
+		}
 	}
 	nodes := map[string]Node{}
 	authorities := map[string]int{}
@@ -319,6 +325,14 @@ func (c Config) Validate() error {
 			}
 			if r.UnbindOnLeave {
 				return fmt.Errorf("route %s cannot unbind on leave: QQ official does not expose member departures for a specific conversation", r.ID)
+			}
+		}
+		if conn.Type == "discord" {
+			if r.Conversation.Platform != "discord" || r.Conversation.Scope != conn.AccountID || (r.Conversation.Kind != "channel" && r.Conversation.Kind != "thread" && r.Conversation.Kind != "private") {
+				return fmt.Errorf("route %s must use its Discord application scope and a supported conversation kind", r.ID)
+			}
+			if r.UnbindOnLeave {
+				return fmt.Errorf("route %s cannot unbind on leave: Discord does not expose channel-scoped member departures", r.ID)
 			}
 		}
 		if len(r.NodeIDs) == 0 {

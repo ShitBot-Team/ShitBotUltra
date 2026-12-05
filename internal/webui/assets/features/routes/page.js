@@ -25,13 +25,16 @@ const officialSource = conversation => conversation.platform === 'qq.channel'
 function selectConnection(route, connection) {
   route.connection_id = connection?.id || '';
   if (!connection) return;
-  route.conversation = connection.type === 'qq.official'
-    ? { platform: 'qq.official', scope: connection.account_id || '', id: '', kind: 'group' }
-    : { platform: 'qq.numeric', scope: 'global', id: '', kind: 'group' };
   if (connection.type === 'qq.official') {
+    route.conversation = { platform: 'qq.official', scope: connection.account_id || '', id: '', kind: 'group' };
     route.to_bot = false;
     route.notifications = false;
     route.unbind_on_leave = false;
+  } else if (connection.type === 'discord') {
+    route.conversation = { platform: 'discord', scope: connection.account_id || '', id: '', kind: 'channel' };
+    route.unbind_on_leave = false;
+  } else {
+    route.conversation = { platform: 'qq.numeric', scope: 'global', id: '', kind: 'group' };
   }
 }
 
@@ -82,6 +85,10 @@ export default collectionPage((context, view) => {
           if (!['qq.official', 'qq.channel'].includes(route.conversation.platform) || route.conversation.scope !== connection.account_id) throw new Error(`路由 ${route.id} 的官方身份作用域必须等于该连接的 AppID`);
           if (route.unbind_on_leave) throw new Error(`路由 ${route.id}：官方机器人没有可用于当前路由的普通成员退群事件，请关闭退群自动解绑`);
         }
+        if (connection.type === 'discord') {
+          if (route.conversation.platform !== 'discord' || route.conversation.scope !== connection.account_id || !['channel', 'thread', 'private'].includes(route.conversation.kind)) throw new Error(`路由 ${route.id} 的 Discord 会话作用域必须等于该连接的机器人 ID`);
+          if (route.unbind_on_leave) throw new Error(`路由 ${route.id}：Discord 路由不支持按频道自动退群解绑，请关闭该开关`);
+        }
         if (!route.node_ids?.length) throw new Error(`路由 ${route.id} 至少需要一个目标节点`);
         const networks = new Set();
         const nodeIDs = new Set();
@@ -98,13 +105,16 @@ export default collectionPage((context, view) => {
     fields: (route, config, persisted) => {
       const connection = (config.connections || []).find(item => item.id === route.connection_id);
       const isOfficial = connection?.type === 'qq.official';
+      const isDiscord = connection?.type === 'discord';
       const isOneBot = connection?.type === 'onebot.v11';
+      const lockedPlatform = isOfficial || isOneBot || isDiscord;
       const source = sources[officialSource(route.conversation)];
       const nodes = config.nodes || [];
       const network = nodes.find(item => route.node_ids.includes(item.id))?.network_id;
       const candidates = observed.items.filter(item => {
         if (item.connection_id !== route.connection_id) return false;
         if (isOfficial) return ['qq.official', 'qq.channel'].includes(item.conversation.platform) && item.conversation.scope === connection.account_id;
+        if (isDiscord) return item.conversation.platform === 'discord' && item.conversation.scope === connection.account_id;
         if (isOneBot) return item.conversation.platform === 'qq.numeric' && item.conversation.scope === 'global';
         return true;
       });
@@ -121,17 +131,17 @@ export default collectionPage((context, view) => {
           }, candidates.length ? '选择会话，自动填写平台与 ID' : '暂无会话，请先向机器人发送消息'),
           isOfficial
             ? select('消息来源', officialSource(route.conversation), officialSources, value => setOfficialSource(route, connection, value))
-            : select('会话类型', route.conversation.kind, (isOneBot ? ['group', 'private'] : ['group', 'private', 'channel', 'thread']).map(id => ({ id, label: ({ group: '群聊', private: '私聊', channel: '频道', thread: '线程' })[id] })), value => {
+            : select('会话类型', route.conversation.kind, (isOneBot ? ['group', 'private'] : isDiscord ? ['channel', 'thread', 'private'] : ['group', 'private', 'channel', 'thread']).map(id => ({ id, label: ({ group: '群聊', private: '私聊', channel: '频道', thread: '子区 / 线程' })[id] })), value => {
               if (!value) return;
               route.conversation.kind = value;
               route.conversation.id = '';
             }),
-          field(isOfficial ? source.label : route.conversation.kind === 'private' ? '私聊用户 ID' : '群 / 会话 ID', route.conversation.id, value => route.conversation.id = value, {
-            placeholder: isOfficial ? source.placeholder : 'OneBot 使用数字 QQ 号或群号',
+          field(isOfficial ? source.label : route.conversation.kind === 'private' ? (isDiscord ? '私信频道 ID' : '私聊用户 ID') : (isDiscord ? 'Discord 频道 / 子区 ID' : '群 / 会话 ID'), route.conversation.id, value => route.conversation.id = value, {
+            placeholder: isOfficial ? source.placeholder : isDiscord ? 'Discord 频道 / 私信频道数字 ID' : 'OneBot 使用数字 QQ 号或群号',
             hint: isOfficial ? '官方开放 ID 与数字 QQ 号不同，不要填写群号或 member_openid。' : ''
           }),
-          field('身份平台', route.conversation.platform, value => route.conversation.platform = value, { readonly: isOfficial || isOneBot }),
-          field('身份作用域', route.conversation.scope, value => route.conversation.scope = value, { readonly: isOfficial || isOneBot, hint: isOfficial ? '由连接的 AppID 决定。' : '' })
+          field('身份平台', route.conversation.platform, value => route.conversation.platform = value, { readonly: lockedPlatform }),
+          field('身份作用域', route.conversation.scope, value => route.conversation.scope = value, { readonly: lockedPlatform, hint: (isOfficial || isDiscord) ? '由连接的机器人/应用 ID 决定。' : '' })
         ]),
         !connection ? help('请先在“机器人适配器”创建连接。') : null,
         help('不知道会话 ID 时，先启用连接并重启 Core，在目标群 @ 机器人或发送私聊，再点击下方“刷新收到的会话”。未建立路由也能发现会话。'),
@@ -154,7 +164,7 @@ export default collectionPage((context, view) => {
             check('游戏消息转发到机器人', route.to_bot, value => route.to_bot = value),
             check('允许会话命令', route.commands, value => route.commands = value),
             check('发送玩家与服务器通知', route.notifications, value => route.notifications = value),
-            check('退出会话时解除绑定', route.unbind_on_leave, value => route.unbind_on_leave = value, isOfficial && !route.unbind_on_leave)
+            check('退出会话时解除绑定', route.unbind_on_leave, value => route.unbind_on_leave = value, (isOfficial || isDiscord) && !route.unbind_on_leave)
           ]),
           grid([
             field('机器人 → 游戏前缀', route.bot_prefix, value => route.bot_prefix = value, { placeholder: '[QQ] ' }),

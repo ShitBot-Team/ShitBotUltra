@@ -2243,23 +2243,23 @@ components:
         type:
           type: string
           pattern: ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$
-          description: Built-ins are onebot.v11 and qq.official; hosts can register additional protocol names.
+          description: Built-ins are onebot.v11, qq.official and discord; hosts can register additional protocol names.
         enabled:
           type: boolean
         endpoint:
           type: string
-          description: OneBot WebSocket URL; QQ official HTTPS API base (empty selects the official production or sandbox service).
+          description: OneBot WebSocket URL; QQ official / Discord HTTPS API base (empty selects the official service).
         token:
           type: string
           description: Only file:NAME or env:NAME references; never secret values.
         account_id:
           type: string
-          description: OneBot numeric bot account, or QQ official AppID. Official conversation scope must equal this AppID.
+          description: OneBot numeric bot account, or QQ official / Discord application ID. Scoped platform conversations must match this ID.
         allow_insecure_remote:
           type: boolean
         options:
           type: object
-          description: Protocol-specific non-secret settings, at most 16 KiB JSON. QQ official accepts sandbox, intents and shard. Credentials remain in token references.
+          description: Protocol-specific non-secret settings, at most 16 KiB JSON. QQ official accepts sandbox, intents and shard; Discord accepts intents and shard. Credentials remain in token references.
           additionalProperties: true
     QQOfficialOptions:
       type: object
@@ -2330,10 +2330,10 @@ components:
       properties:
         platform:
           type: string
-          description: qq.numeric for OneBot; qq.official for official group/C2C; qq.channel for official channels and channel DMs.
+          description: qq.numeric for OneBot; qq.official for official group/C2C; qq.channel for official channels and channel DMs; discord for Discord channels, threads and DMs.
         scope:
           type: string
-          description: global for OneBot; QQ AppID for official conversations. IDs from different platforms or scopes are never merged.
+          description: global for OneBot; AppID for QQ official; Bot/Application ID for Discord. IDs from different platforms or scopes are never merged.
         id:
           type: string
         kind:

@@ -21,6 +21,7 @@ export interface GameNodeConfig {
 export interface Conversation extends Identity { kind: 'private' | 'group' | 'channel' | 'thread' }
 export interface ObservedConversation { connection_id: string; conversation: Conversation; last_seen_at: string }
 export interface QQOfficialOptions { sandbox?: boolean; intents?: number; shard?: [number, number] }
+export interface DiscordOptions { intents?: number; shard?: [number, number] }
 export interface MessageRouteConfig {
   id: string; connection_id: string; conversation: Conversation; node_ids: string[];
   to_game: boolean; to_bot: boolean; commands: boolean; notifications: boolean;

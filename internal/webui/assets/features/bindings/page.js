@@ -20,11 +20,16 @@ export default definePage(context => {
     { value: 'numeric', label: '绑定 OneBot QQ 账号' },
     { value: 'official', label: '绑定 QQ 官方群 / 私聊账号' },
     { value: 'channel', label: '绑定 QQ 官方频道账号' },
+    { value: 'discord', label: '绑定 Discord 账号' },
     { value: 'custom', label: '自定义平台身份' }
   ];
 
+  function scopedConnections(kind) {
+    const targetType = kind === 'discord' ? 'discord' : 'qq.official';
+    return s.connections.filter(item => item.type === targetType);
+  }
+
   function openAddModal() {
-    const conn = s.connections[0];
     s.modal = {
       busy: false,
       error: '',
@@ -34,24 +39,27 @@ export default definePage(context => {
       ownerPlatform: 'qq.numeric',
       ownerScope: 'global',
       ownerID: '',
-      connectionID: conn?.id || ''
+      connectionID: ''
     };
   }
 
   function changeOwnerKind(dlg, value) {
     dlg.ownerKind = value;
     dlg.ownerID = '';
-    if (value === 'numeric') { dlg.ownerPlatform = 'qq.numeric'; dlg.ownerScope = 'global'; }
-    if (value === 'official' || value === 'channel') {
-      dlg.ownerPlatform = value === 'official' ? 'qq.official' : 'qq.channel';
-      dlg.ownerScope = s.connections.find(item => item.id === dlg.connectionID)?.account_id || '';
+    if (value === 'numeric') { dlg.ownerPlatform = 'qq.numeric'; dlg.ownerScope = 'global'; dlg.connectionID = ''; }
+    if (value === 'official' || value === 'channel' || value === 'discord') {
+      const list = scopedConnections(value);
+      const conn = list[0];
+      dlg.ownerPlatform = value === 'official' ? 'qq.official' : value === 'channel' ? 'qq.channel' : 'discord';
+      dlg.connectionID = conn?.id || '';
+      dlg.ownerScope = conn?.account_id || '';
     }
-    if (value === 'custom') { dlg.ownerPlatform = ''; dlg.ownerScope = ''; }
+    if (value === 'custom') { dlg.ownerPlatform = ''; dlg.ownerScope = ''; dlg.connectionID = ''; }
   }
 
   async function load() {
     try {
-      s.connections = ((await api.connections()).config.connections || []).filter(item => item.type === 'qq.official');
+      s.connections = ((await api.connections()).config.connections || []).filter(item => item.type === 'qq.official' || item.type === 'discord');
     } catch (error) {
       if (view.signal.aborted || error.code === 'UNAUTHORIZED') throw error;
       s.connections = [];
@@ -158,15 +166,17 @@ export default definePage(context => {
             ]),
             select('准入方式', dlg.ownerKind, identityKinds, value => changeOwnerKind(dlg, value)),
             dlg.ownerKind !== 'whitelist' ? grid([
-              ['official', 'channel'].includes(dlg.ownerKind) && s.connections.length ? select('使用官方应用', dlg.connectionID, s.connections.map(item => ({ value: item.id, label: item.id + ' · AppID ' + item.account_id })), value => {
-                dlg.connectionID = value;
-                dlg.ownerScope = s.connections.find(item => item.id === value)?.account_id || '';
-              }) : null,
+              ['official', 'channel', 'discord'].includes(dlg.ownerKind) && scopedConnections(dlg.ownerKind).length
+                ? select(dlg.ownerKind === 'discord' ? '使用 Discord 机器人' : '使用官方应用', dlg.connectionID, scopedConnections(dlg.ownerKind).map(item => ({ value: item.id, label: item.id + ' · ID ' + item.account_id })), value => {
+                  dlg.connectionID = value;
+                  dlg.ownerScope = s.connections.find(item => item.id === value)?.account_id || '';
+                })
+                : null,
               field('身份平台 *', dlg.ownerPlatform, value => dlg.ownerPlatform = value, { readonly: dlg.ownerKind !== 'custom', placeholder: '与适配器输出平台一致' }),
-              field('作用域 / AppID *', dlg.ownerScope, value => dlg.ownerScope = value, { readonly: dlg.ownerKind === 'numeric', placeholder: 'global 或官方 AppID' }),
-              field('社交账号 ID *', dlg.ownerID, value => dlg.ownerID = value, { placeholder: dlg.ownerKind === 'numeric' ? '输入数字 QQ 号' : '输入对应账号或 OpenID' })
+              field('作用域 / AppID *', dlg.ownerScope, value => dlg.ownerScope = value, { readonly: dlg.ownerKind === 'numeric', placeholder: 'global、AppID 或 Bot ID' }),
+              field('社交账号 ID *', dlg.ownerID, value => dlg.ownerID = value, { placeholder: dlg.ownerKind === 'numeric' ? '输入数字 QQ 号' : dlg.ownerKind === 'discord' ? '输入 Discord 用户数字 ID' : '输入对应账号或 OpenID' })
             ]) : null,
-            ['official', 'channel'].includes(dlg.ownerKind) ? help('QQ 官方作用域为应用 AppID，账号使用 author.id，与数字 QQ 号相互独立。') : null
+            ['official', 'channel', 'discord'].includes(dlg.ownerKind) ? help(dlg.ownerKind === 'discord' ? 'Discord 作用域为 Bot/Application ID，账号使用发送者数字 User ID。' : 'QQ 官方作用域为应用 AppID，账号使用 author.id，与数字 QQ 号相互独立。') : null
           ],
           footer: [
             h('button', { type: 'button', disabled: dlg.busy, onClick: () => s.modal = null }, '取消'),
