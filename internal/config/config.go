@@ -162,7 +162,7 @@ func loopback(host string) bool { ip := net.ParseIP(host); return ip != nil && i
 
 func IsLoopbackListen(listen string) bool {
 	host, _, err := net.SplitHostPort(listen)
-	return err == nil && loopback(host)
+	return err == nil && (loopback(host) || strings.EqualFold(host, "localhost"))
 }
 
 func (c Config) Validate() error {
