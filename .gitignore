@@ -12,7 +12,6 @@
 /imports/
 /config.yaml
 /web/node_modules/
-/internal/webui/optimized/dist/
 .idea
 bin
 *.launch
