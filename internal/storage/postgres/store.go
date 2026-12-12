@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/ShitBot-Team/ShitBotUltra/internal/storage"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	_ "github.com/lib/pq"
 )
 
 //go:embed migrations/*.sql
@@ -26,7 +26,7 @@ func Open(ctx context.Context, dsn string, maxOpen, maxIdle int) (*Store, error)
 	if trimmed == "" {
 		return nil, fmt.Errorf("postgres dsn is required")
 	}
-	db, err := sql.Open("pgx", trimmed)
+	db, err := sql.Open("postgres", trimmed)
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +56,7 @@ func TestConnection(ctx context.Context, dsn string) error {
 	if trimmed == "" {
 		return fmt.Errorf("postgres dsn is required")
 	}
-	db, err := sql.Open("pgx", trimmed)
+	db, err := sql.Open("postgres", trimmed)
 	if err != nil {
 		return err
 	}

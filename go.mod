@@ -3,11 +3,10 @@ module github.com/ShitBot-Team/ShitBotUltra
 go 1.25.0
 
 require (
-	github.com/chromedp/cdproto v0.0.0-20250319231242-a755498943c8
 	github.com/coder/websocket v1.8.14
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/gofrs/flock v0.12.1
-	github.com/jackc/pgx/v5 v5.13.0
+	github.com/lib/pq v1.12.3
 	golang.org/x/mod v0.38.0
 	golang.org/x/sys v0.31.0
 	gopkg.in/yaml.v3 v3.0.1
@@ -16,6 +15,7 @@ require (
 
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
+	github.com/chromedp/cdproto v0.0.0-20250319231242-a755498943c8 // indirect
 	github.com/chromedp/sysutil v1.1.0 // indirect
 	github.com/dlclark/regexp2 v1.11.4 // indirect
 	github.com/go-json-experiment/json v0.0.0-20250211171154-1ae217ad3535 // indirect
@@ -24,10 +24,7 @@ require (
 	github.com/gobwas/pool v0.2.1 // indirect
 	github.com/gobwas/ws v1.4.0 // indirect
 	github.com/google/pprof v0.0.0-20250317173921-a4b03ec1a45e // indirect
-	github.com/jackc/pgpassfile v1.0.0 // indirect
-	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
-	github.com/jackc/puddle/v2 v2.2.3 // indirect
-	golang.org/x/sync v0.22.0 // indirect
+	github.com/stretchr/testify v1.11.1 // indirect
 	golang.org/x/text v0.41.0 // indirect
 )
 
