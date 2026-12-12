@@ -113,3 +113,26 @@ routes:
 		t.Fatal("expected Discord route with unbind_on_leave: true to fail")
 	}
 }
+
+func TestDatabaseValidation(t *testing.T) {
+	cfg := Defaults()
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("default sqlite config invalid: %v", err)
+	}
+	cfg.Database = Database{Driver: "mysql", DSN: "file:db.dsn", MaxOpenConns: 16, MaxIdleConns: 4}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("valid mysql config failed: %v", err)
+	}
+	cfg.Database = Database{Driver: "postgres", DSN: "postgres://user:pass@localhost:5432/sbu"}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("valid postgres config failed: %v", err)
+	}
+	cfg.Database = Database{Driver: "mysql", DSN: ""}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected mysql without dsn to fail")
+	}
+	cfg.Database = Database{Driver: "oracle", DSN: "x"}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected unsupported database driver to fail")
+	}
+}

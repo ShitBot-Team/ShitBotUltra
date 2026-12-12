@@ -25,6 +25,7 @@ const MaxBytes = 2 << 20
 type Config struct {
 	Version                int          `yaml:"config_version" json:"config_version"`
 	HTTP                   HTTP         `yaml:"http" json:"http"`
+	Database               Database     `yaml:"database,omitempty" json:"database,omitempty"`
 	Binding                Binding      `yaml:"binding" json:"binding"`
 	Connections            []Connection `yaml:"connections" json:"connections"`
 	Nodes                  []Node       `yaml:"nodes" json:"nodes"`
@@ -34,6 +35,13 @@ type Config struct {
 	InventoryRetentionDays int          `yaml:"inventory_retention_days" json:"inventory_retention_days"`
 	Rendering              Rendering    `yaml:"rendering" json:"rendering"`
 	WebUI                  bool         `yaml:"webui" json:"webui"`
+}
+
+type Database struct {
+	Driver       string `yaml:"driver" json:"driver"`
+	DSN          string `yaml:"dsn" json:"dsn"`
+	MaxOpenConns int    `yaml:"max_open_conns,omitempty" json:"max_open_conns,omitempty"`
+	MaxIdleConns int    `yaml:"max_idle_conns,omitempty" json:"max_idle_conns,omitempty"`
 }
 
 type Rendering struct {
@@ -119,6 +127,7 @@ func Defaults() Config {
 		Version: Version,
 		WebUI:   true,
 		HTTP:    HTTP{Listen: "127.0.0.1:17880", AdminToken: "file:admin.token"},
+		Database: Database{Driver: "sqlite"},
 		Binding: Binding{Enabled: true, CodeTTLSeconds: 300, MaxAttempts: 5,
 			AttemptWindowSeconds: 600, MaxPlayersPerIdentity: 3, KickOnUnbind: true},
 		InventoryRetentionDays: 30,
@@ -146,6 +155,9 @@ func Decode(data []byte) (Config, error) {
 
 var localID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 var placeholder = regexp.MustCompile(`\{([^{}]+)\}`)
+
+// IsSecretRef reports whether ref uses the supported env:NAME or file:NAME secret reference format.
+func IsSecretRef(ref string) bool { return validRef(ref) }
 
 func validRef(ref string) bool {
 	if strings.HasPrefix(ref, "env:") {
@@ -200,6 +212,9 @@ func (c Config) Validate() error {
 	b := c.Binding
 	if b.CodeTTLSeconds < 30 || b.CodeTTLSeconds > 3600 || b.AttemptWindowSeconds < 30 || b.AttemptWindowSeconds > 86400 || b.MaxAttempts < 1 || b.MaxAttempts > 100 || b.MaxPlayersPerIdentity < 1 || b.MaxPlayersPerIdentity > 100 {
 		return errors.New("binding limits are out of range")
+	}
+	if err := c.validateDatabase(); err != nil {
+		return err
 	}
 	if c.InventoryRetentionDays < 1 || c.InventoryRetentionDays > 3650 {
 		return errors.New("inventory retention must be between 1 and 3650 days")
@@ -423,6 +438,30 @@ func (c Config) Node(id string) (Node, bool) {
 		}
 	}
 	return Node{}, false
+}
+
+func (c Config) validateDatabase() error {
+	driver := strings.ToLower(strings.TrimSpace(c.Database.Driver))
+	if driver == "" {
+		driver = "sqlite"
+	}
+	switch driver {
+	case "sqlite", "sqlite3":
+		if strings.ContainsAny(c.Database.DSN, "\r\n\x00") || len(c.Database.DSN) > 1024 {
+			return errors.New("database.dsn is invalid")
+		}
+	case "mysql", "postgres", "postgresql":
+		dsn := strings.TrimSpace(c.Database.DSN)
+		if dsn == "" || len(dsn) > 2048 || strings.ContainsAny(dsn, "\r\n\x00") {
+			return errors.New("database.dsn must be configured for mysql or postgres")
+		}
+	default:
+		return fmt.Errorf("unsupported database driver %q", c.Database.Driver)
+	}
+	if c.Database.MaxOpenConns < 0 || c.Database.MaxOpenConns > 256 || c.Database.MaxIdleConns < 0 || c.Database.MaxIdleConns > 256 {
+		return errors.New("database connection pool limits must be between 0 and 256")
+	}
+	return nil
 }
 
 func ResolvePath(dir, path string) string {

@@ -18,6 +18,8 @@ type failingQuerier struct {
 	err        error
 }
 
+func (f *failingQuerier) Dialect() storage.Dialect { return storage.DialectSQLite }
+
 func (f *failingQuerier) QueryRowContext(context.Context, string, ...any) *sql.Row {
 	return nil
 }
@@ -68,7 +70,7 @@ func TestInterfacesAndRevision(t *testing.T) {
 
 	// Rollback inside Transaction leaves revision untouched.
 	abort := errors.New("rollback")
-	err = db.Transaction(ctx, func(tx *sql.Tx) error {
+	err = db.Transaction(ctx, func(tx storage.Querier) error {
 		if err := storage.BumpRevision(ctx, tx); err != nil {
 			return err
 		}
@@ -123,7 +125,7 @@ func TestClaim(t *testing.T) {
 
 	// Claim rolled back inside transaction can be claimed again.
 	abort := errors.New("rollback")
-	_ = store.Transaction(ctx, func(tx *sql.Tx) error {
+	_ = store.Transaction(ctx, func(tx storage.Querier) error {
 		ok, err := storage.Claim(ctx, tx, "discord", "evt-tx")
 		if err != nil || !ok {
 			t.Fatalf("in-tx Claim = (%v, %v)", ok, err)

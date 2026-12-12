@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ShitBot-Team/ShitBotUltra/internal/storage"
 )
 
 func TestDSN(t *testing.T) {
@@ -86,7 +88,7 @@ func TestOpenPragmasTablesAndIdempotentReopen(t *testing.T) {
 	requiredTables := []string{
 		"metadata", "bindings", "bind_codes", "bind_attempts",
 		"bridge_cursors", "consumed_events", "player_stats",
-		"inventory_snapshots", "import_jobs", "task_cursors", "task_runs",
+		"inventory_snapshots", "import_jobs", "task_cursors", "task_runs", "blacklist",
 	}
 	for _, tbl := range requiredTables {
 		var name string
@@ -97,7 +99,7 @@ func TestOpenPragmasTablesAndIdempotentReopen(t *testing.T) {
 	}
 
 	// Persist data and verify reopening preserves it idempotently.
-	if err := store.Transaction(ctx, func(tx *sql.Tx) error {
+	if err := store.Transaction(ctx, func(tx storage.Querier) error {
 		return BumpRevision(ctx, tx)
 	}); err != nil {
 		t.Fatal(err)
@@ -134,7 +136,7 @@ func TestOpenRejectsNewerSchemaVersion(t *testing.T) {
 	}
 
 	_, err = Open(ctx, dbPath)
-	if err == nil || err.Error() != "database schema 99 is newer than supported 3" {
+	if err == nil || err.Error() != "database schema 99 is newer than supported 4" {
 		t.Fatalf("Open future schema = %v, want schema-newer error", err)
 	}
 }
@@ -185,8 +187,8 @@ func TestMigrateV2ToV3RecoversManualCooldown(t *testing.T) {
 	if err := store.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 3 {
-		t.Fatalf("upgraded user_version = %d, want 3", version)
+	if version != 4 {
+		t.Fatalf("upgraded user_version = %d, want 4", version)
 	}
 
 	checkManualAt := func(taskID string, want int64) {
@@ -275,7 +277,7 @@ func TestTransactionRollbackAndBackup(t *testing.T) {
 	defer store.Close()
 
 	sentinel := errors.New("abort transaction")
-	err = store.Transaction(ctx, func(tx *sql.Tx) error {
+	err = store.Transaction(ctx, func(tx storage.Querier) error {
 		if err := BumpRevision(ctx, tx); err != nil {
 			return err
 		}
@@ -296,7 +298,7 @@ func TestTransactionRollbackAndBackup(t *testing.T) {
 	}
 
 	// Commit data and bump revision.
-	if err := store.Transaction(ctx, func(tx *sql.Tx) error {
+	if err := store.Transaction(ctx, func(tx storage.Querier) error {
 		if err := BumpRevision(ctx, tx); err != nil {
 			return err
 		}

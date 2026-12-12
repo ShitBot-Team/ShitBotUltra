@@ -8,7 +8,8 @@ import (
 // Claim must run in the same transaction as database-only effects. For external
 // chat/actions it is an at-most-once attempt, not an exactly-once delivery promise.
 func Claim(ctx context.Context, q Querier, source, id string) (bool, error) {
-	result, err := q.ExecContext(ctx, "INSERT INTO consumed_events(source,event_id,expires_at) VALUES(?,?,?) ON CONFLICT DO NOTHING", source, id, time.Now().Add(24*time.Hour).UnixMilli())
+	query := SQLInsertIgnore(q.Dialect(), "consumed_events", []string{"source", "event_id", "expires_at"}, nil)
+	result, err := q.ExecContext(ctx, query, source, id, time.Now().Add(24*time.Hour).UnixMilli())
 	if err != nil {
 		return false, err
 	}
