@@ -9,7 +9,7 @@
 | 宿主与 CLI | 公开嵌入式 `runtime` 包（`New` / `Run` / `WaitReady` / `Shutdown` / `Status` / `ValidateConfig`）；`cmd/core` 支持 `serve`、`--config-dir`、`--webui` / `--no-webui`、`--debug`、`config validate` | Core 以单个配置目录加文件锁运行；服务守护、开机自启与安装目录管理由 CLI 或 Desktop 宿主负责 |
 | 配置与安全 | 单一 `config.yaml`、引用式凭据（`file:` / `env:`）、`If-Match` ETag 并发校验、保存前自动备份、Bearer 鉴权与 SSE 事件流；首次默认口令 `admin123`，公网监听保存拦截 `INSECURE_DEFAULT_TOKEN`，支持 `PUT /api/v1/admin-token` 在线改密 | 修改网络、节点或适配器配置后需重启宿主使新连接生效；管理口令支持即时热更新 |
 | 机器人适配器 | 原生 **OneBot v11**、**QQ 官方机器人**（WebSocket）与 **Discord**（Gateway + REST v10），支持按平台与应用作用域隔离用户、消息去重、有界转发队列，以及最近活跃会话发现（`/api/v1/conversations`） | QQ 官方与 Discord 路由禁止开启 `unbind_on_leave`，以免在缺少精确离群信号时误删绑定 |
-| 存储与多数据库 | 基于方言抽象层的统一 SQL 存储（schema v4），原生支持 **SQLite**（纯 Go `modernc.org/sqlite`）、**MySQL**（`go-sql-driver/mysql`）与 **PostgreSQL**（`pgx/v5`），配置页支持数据库实时探针检测 | 切换外部数据库后需重启宿主生效；当前数据导入/备份工具与旧库迁移以 SQLite 与 JSON 快照导出为主 |
+| 存储与多数据库 | 基于方言抽象层的统一 SQL 存储（schema v4），原生支持 **SQLite**（纯 Go `modernc.org/sqlite`）、**MySQL**（`go-sql-driver/mysql`）与 **PostgreSQL**（纯 Go `lib/pq`），配置页支持数据库实时探针检测 | 切换外部数据库后需重启宿主生效；当前数据导入/备份工具与旧库迁移以 SQLite 与 JSON 快照导出为主 |
 | 服务器群组与隔离 | 自定义 `server_groups` 群组，按群组隔离玩家身份空间、白名单、独立黑名单与覆写绑定策略；同一群聊会话支持通过不同 `command_prefix` 连接多个群组，支持群组专属快捷命令、健康诊断与干跑（Dry-Run）模拟 | 同一群组内所有节点仍须保持一致的 `identity_mode`，且有且仅有一个 `session_authority: true` 节点 |
 | 绑定、白名单与黑名单 | 登录拦截授权、一次性验证码、频控、无账号白名单、黑名单拦截、同账号多角色绑定、按群组独立 `kick_on_unbind` 与绑定上限 | 登录拦截与踢出需游戏侧插件配合实现相应能力 |
 | 玩家、命令与背包 | 内置 `/bind`、`/unbind`、`/bindings`、`/online`、`/profile`、`/inventory`、`/tps` 与可配置控制台命令、按 `(node_id, name)` 隔离的节点命令作用域、权威在线会话统计、累计在线时长、背包快照保留 | 游戏命令与实时采集依赖游戏节点连接与已声明的 `actions` 权限；Core 本身不估算 Minecraft TPS |

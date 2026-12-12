@@ -72,7 +72,7 @@ func serve(parent context.Context, dir, version string, log *slog.Logger) error 
 
 - **单文件事务写入**：配置文件上限 2 MiB，保存前执行全量校验并自动备份。无论是修改原文还是通过控制台表单分区保存（`PATCH /api/v1/config/sections`），都需要携带当前 `If-Match` ETag 避免多端覆盖；保存后若返回 `restart_required: true`，需要重启宿主使网络/连接变更生效。
 - **凭据引用安全**：`token` 及数据库 `dsn`（填写外置连接串时）字段支持 `env:环境变量名` 或 `file:凭据文件名` 引用（长度 32–4096 字节、不含换行与空字符；数据库 `.dsn` 密钥文件放宽为最小 8 字节）。管理员口令、游戏节点与各机器人连接不得共用同一个密钥。
-- **多数据库与连接池**：`database.driver` 支持 `sqlite`（默认，零外部依赖）、`mysql`（推荐启用 `parseTime=true&multiStatements=false` 风格标准参数）与 `postgres`（`pgx/v5`）；可通过 `max_open_conns` 与 `max_idle_conns` 控制连接池大小。
+- **多数据库与连接池**：`database.driver` 支持 `sqlite`（默认，零外部依赖）、`mysql`（推荐启用 `parseTime=true&multiStatements=false` 风格标准参数）与 `postgres`（`lib/pq`）；可通过 `max_open_conns` 与 `max_idle_conns` 控制连接池大小。
 - **服务器群组与身份模式**：
   - 通过 `server_groups` 可定义逻辑服务器群组，并按群组覆盖全局 `binding` 参数与 `whitelist_enabled` 白名单开关，黑名单同样按群组隔离。
   - 同一个 `network_id`（对应所属服务器群组 ID）下必须且只能有一个节点开启 `session_authority: true`（负责提供全服玩家在线快照与进退服事件），且所有节点必须使用相同的 `identity_mode`（`online`、`forwarded` 或 `offline`）。

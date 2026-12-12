@@ -2,7 +2,7 @@
 
 - **Repository**: `ShitBot-Team/ShitBotUltra`
 - **Component**: `shitbotteam.ultra.core` (`github.com/ShitBot-Team/ShitBotUltra`), `shitbotteam.ultra.webui`
-- **Stack**: Go 1.25+, pure-Go SQLite (`modernc.org/sqlite`) + MySQL (`go-sql-driver/mysql`) + PostgreSQL (`pgx/v5`), embedded Vue 3 + TypeScript + Tailwind CSS v4 bundle (Vite)
+- **Stack**: Go 1.25+, pure-Go SQLite (`modernc.org/sqlite`) + MySQL (`go-sql-driver/mysql`) + PostgreSQL (`lib/pq`), embedded Vue 3 + TypeScript + Tailwind CSS v4 bundle (Vite)
 - **License**: `AGPL-3.0-only` (`ShitBot-Team and contributors`)
 
 > **Precedence**: Explicit user instructions override file rules. `AGENTS.md` is the single agent instruction file in every repository; do not recreate `agent.md`.
