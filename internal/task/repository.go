@@ -30,7 +30,9 @@ type Run struct {
 
 type repository struct{ db storage.Database }
 
-const columns = `id,task_id,task_name,revision,action_kind,target_id,trigger,scheduled_at,created_at,started_at,finished_at,status,error_code,message`
+func taskColumns(d storage.Dialect) string {
+	return "id,task_id,task_name,revision,action_kind,target_id," + storage.Ident(d, "trigger") + ",scheduled_at,created_at,started_at,finished_at,status,error_code,message"
+}
 
 func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	var run Run
@@ -53,7 +55,7 @@ func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 }
 
 func (r repository) get(ctx context.Context, id string) (Run, error) {
-	run, err := scanRun(r.db.QueryRowContext(ctx, "SELECT "+columns+" FROM task_runs WHERE id=?", id))
+	run, err := scanRun(r.db.QueryRowContext(ctx, "SELECT "+taskColumns(r.db.Dialect())+" FROM task_runs WHERE id=?", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Run{}, fault.New("NOT_FOUND", "没有找到这次任务记录")
 	}
@@ -61,7 +63,7 @@ func (r repository) get(ctx context.Context, id string) (Run, error) {
 }
 
 func (r repository) list(ctx context.Context, taskID string, limit, offset int) ([]Run, error) {
-	query := "SELECT " + columns + " FROM task_runs"
+	query := "SELECT " + taskColumns(r.db.Dialect()) + " FROM task_runs"
 	args := []any{}
 	if taskID != "" {
 		query += " WHERE task_id=?"
@@ -90,7 +92,7 @@ func (r repository) list(ctx context.Context, taskID string, limit, offset int) 
 // cannot resurrect an old request. Configuration task IDs cannot contain ':'.
 func (r repository) insert(ctx context.Context, run Run, key string, cursorAt time.Time) (bool, error) {
 	inserted := false
-	err := r.db.Transaction(ctx, func(tx *sql.Tx) error {
+	err := r.db.Transaction(ctx, func(tx storage.Querier) error {
 		cursorID := run.TaskID
 		if run.Trigger == "manual" {
 			cursorID = "manual:" + run.TaskID
@@ -98,11 +100,16 @@ func (r repository) insert(ctx context.Context, run Run, key string, cursorAt ti
 		{
 			var due, lastManualAt int64
 			var slot string
-			err := tx.QueryRowContext(ctx, "SELECT last_due_at,last_slot,last_manual_at FROM task_cursors WHERE task_id=?", cursorID).Scan(&due, &slot, &lastManualAt)
+			cursorQuery := "SELECT last_due_at,last_slot,last_manual_at FROM task_cursors WHERE task_id=?"
+			if tx.Dialect() != storage.DialectSQLite {
+				cursorQuery += " FOR UPDATE"
+			}
+			err := tx.QueryRowContext(ctx, cursorQuery, cursorID).Scan(&due, &slot, &lastManualAt)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
-			if err == nil {
+			found := err == nil
+			if found {
 				if due >= cursorAt.UnixMilli() || slot == key {
 					return nil
 				}
@@ -114,16 +121,24 @@ func (r repository) insert(ctx context.Context, run Run, key string, cursorAt ti
 			if run.Trigger == "manual" {
 				manualAt = run.CreatedAt.UnixMilli()
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO task_cursors(task_id,last_due_at,last_slot,last_manual_at) VALUES(?,?,?,?)
-				ON CONFLICT(task_id) DO UPDATE SET last_due_at=excluded.last_due_at,last_slot=excluded.last_slot,last_manual_at=MAX(task_cursors.last_manual_at,excluded.last_manual_at)`, cursorID, cursorAt.UnixMilli(), key, manualAt); err != nil {
-				return err
+			if found {
+				if manualAt < lastManualAt {
+					manualAt = lastManualAt
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE task_cursors SET last_due_at=?,last_slot=?,last_manual_at=? WHERE task_id=?`, cursorAt.UnixMilli(), key, manualAt, cursorID); err != nil {
+					return err
+				}
+			} else {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO task_cursors(task_id,last_due_at,last_slot,last_manual_at) VALUES(?,?,?,?)`, cursorID, cursorAt.UnixMilli(), key, manualAt); err != nil {
+					return err
+				}
 			}
 		}
 		var finished any
 		if run.FinishedAt != nil {
 			finished = run.FinishedAt.UnixMilli()
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO task_runs(id,task_id,task_name,revision,action_kind,target_id,trigger,request_key,scheduled_at,created_at,finished_at,status,error_code,message)
+		_, err := tx.ExecContext(ctx, `INSERT INTO task_runs(id,task_id,task_name,revision,action_kind,target_id,`+storage.Ident(tx.Dialect(), "trigger")+`,request_key,scheduled_at,created_at,finished_at,status,error_code,message)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, run.ID, run.TaskID, run.TaskName, run.Revision, run.ActionKind, run.TargetID, run.Trigger, key, run.ScheduledAt.UnixMilli(), run.CreatedAt.UnixMilli(), finished, run.Status, run.ErrorCode, run.Message)
 		inserted = err == nil
 		return err
@@ -172,6 +187,6 @@ func (r repository) cleanup(ctx context.Context) error {
 	// Preserve the most recent 10,000 records, all active runs, and every record
 	// young enough to accept a manual request ID again (five minutes plus skew).
 	_, err := r.db.ExecContext(ctx, `DELETE FROM task_runs WHERE finished_at IS NOT NULL AND created_at<?
-		AND id NOT IN (SELECT id FROM task_runs ORDER BY created_at DESC,id DESC LIMIT 10000)`, now.Add(-10*time.Minute).UnixMilli())
+		AND id NOT IN (SELECT id FROM (SELECT id FROM task_runs ORDER BY created_at DESC,id DESC LIMIT 10000) AS retained_task_runs)`, now.Add(-10*time.Minute).UnixMilli())
 	return err
 }

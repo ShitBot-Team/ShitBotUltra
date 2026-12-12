@@ -28,7 +28,6 @@ import (
 	"github.com/ShitBot-Team/ShitBotUltra/internal/player"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/rendering"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/storage"
-	"github.com/ShitBot-Team/ShitBotUltra/internal/storage/sqlite"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/task"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/updating"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/webui"
@@ -38,7 +37,7 @@ import (
 type Engine struct {
 	Config      config.Config
 	ConfigStore *config.Store
-	DB          *sqlite.Store
+	DB          storage.Database
 	Bindings    *binding.Service
 	Players     *player.Service
 	Inventory   *inventory.Service
@@ -69,7 +68,7 @@ type Engine struct {
 	conversations  map[string]ObservedConversation
 }
 
-func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, db *sqlite.Store, logger *slog.Logger, factories map[string]adapter.Factory) (*Engine, error) {
+func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, db storage.Database, logger *slog.Logger, factories map[string]adapter.Factory) (*Engine, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	e := &Engine{Config: cfg, ConfigStore: cs, DB: db, Dir: dir, logger: logger, ctx: ctx, cancel: cancel, Events: events.New(), Adapters: map[string]adapter.Adapter{}, commands: command.New(), router: forwarding.New(cfg.Routes)}
 	e.WebUI = webui.New(cfg.WebUI)

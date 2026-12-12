@@ -19,7 +19,7 @@ import (
 	"github.com/ShitBot-Team/ShitBotUltra/internal/gateway/admin"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/instance"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/securefs"
-	"github.com/ShitBot-Team/ShitBotUltra/internal/storage/sqlite"
+	"github.com/ShitBot-Team/ShitBotUltra/internal/storage/driver"
 	"github.com/ShitBot-Team/ShitBotUltra/sdk/adapter"
 )
 
@@ -146,7 +146,7 @@ func (r *Runtime) Run(parent context.Context) (runErr error) {
 		}
 		tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}
 	}
-	db, err := sqlite.Open(ctx, filepath.Join(dir, "data", "core.sqlite"))
+	db, err := driver.Open(ctx, dir, cfg.Database)
 	if err != nil {
 		return fmt.Errorf("open Core database: %w", err)
 	}

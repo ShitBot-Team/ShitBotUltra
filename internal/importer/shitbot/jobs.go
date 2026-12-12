@@ -55,7 +55,7 @@ func (s *Service) Preview(ctx context.Context, request Request) (Report, error) 
 	if err := s.loadPreviewSources(ctx, request, &p); err != nil {
 		return Report{}, err
 	}
-	err := s.db.Transaction(ctx, func(tx *sql.Tx) error {
+	err := s.db.Transaction(ctx, func(tx storage.Querier) error {
 		var err error
 		p.report.Revision, err = storage.Revision(ctx, tx)
 		if err != nil {
@@ -145,7 +145,7 @@ func (s *Service) loadPreviewSources(ctx context.Context, request Request, p *pr
 	return nil
 }
 
-func (s *Service) evaluatePreviewRows(ctx context.Context, tx *sql.Tx, p *preview) error {
+func (s *Service) evaluatePreviewRows(ctx context.Context, tx storage.Querier, p *preview) error {
 	names := map[string]int{}
 	foldedNames := map[string]int{}
 	uuids := map[string]int{}
@@ -270,15 +270,15 @@ func (s *Service) Commit(ctx context.Context, id string) (Report, error) {
 	if revision != p.report.Revision {
 		return Report{}, fault.New("REVISION_CONFLICT", "目标绑定已变化，请重新预览")
 	}
-	backup := filepath.Join(s.dir, "backups", "before-import-"+id+"-"+securefs.ID()+".sqlite")
-	if err := s.db.Backup(ctx, backup); err != nil {
+	backupPath, err := s.db.Snapshot(ctx, filepath.Join(s.dir, "backups"), "before-import-"+id+"-"+securefs.ID())
+	if err != nil {
 		return Report{}, err
 	}
-	p.report.Backup = filepath.Base(backup)
+	p.report.Backup = filepath.Base(backupPath)
 	now := time.Now().UTC()
 	p.report.CommittedAt = &now
-	err = s.db.Transaction(ctx, func(tx *sql.Tx) error {
-		revision, err := storage.Revision(ctx, tx)
+	err = s.db.Transaction(ctx, func(tx storage.Querier) error {
+		revision, err := storage.LockRevision(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -317,12 +317,17 @@ func (s *Service) Commit(ctx context.Context, id string) (Report, error) {
 	return p.report, nil
 }
 
-func migrateExtendedData(ctx context.Context, tx *sql.Tx, id string, p *preview) error {
+func migrateExtendedData(ctx context.Context, tx storage.Querier, id string, p *preview) error {
 	migratedStats := 0
+	statsSQL := storage.SQLInsertIgnore(
+		tx.Dialect(),
+		"player_stats",
+		[]string{"network_id", "player_name", "player_uuid", "identity_mode", "total_seconds", "session_started_at", "last_seen_at", "node_id", "boot_id"},
+		[]string{"network_id", "player_name"},
+	)
 	for _, st := range p.stats {
-		res, err := tx.ExecContext(ctx, `INSERT INTO player_stats(network_id,player_name,player_uuid,identity_mode,total_seconds,session_started_at,last_seen_at,node_id,boot_id)
-			VALUES(?,?,?,?,?,NULL,?,'import',?) ON CONFLICT(network_id,player_name) DO NOTHING`,
-			st.NetworkID, st.PlayerName, st.PlayerUUID, st.IdentityMode, st.TotalSeconds, st.LastSeenAt, id)
+		res, err := tx.ExecContext(ctx, statsSQL,
+			st.NetworkID, st.PlayerName, st.PlayerUUID, st.IdentityMode, st.TotalSeconds, nil, st.LastSeenAt, "import", id)
 		if err != nil {
 			return err
 		}
@@ -331,10 +336,15 @@ func migrateExtendedData(ctx context.Context, tx *sql.Tx, id string, p *preview)
 		}
 	}
 	migratedInv := 0
+	invSQL := storage.SQLInsertIgnore(
+		tx.Dialect(),
+		"inventory_snapshots",
+		[]string{"network_id", "server_id", "player_name", "player_uuid", "identity_mode", "captured_at", "format_version", "payload"},
+		[]string{"network_id", "server_id", "player_name"},
+	)
 	for _, inv := range p.inventories {
-		res, err := tx.ExecContext(ctx, `INSERT INTO inventory_snapshots(network_id,server_id,player_name,player_uuid,identity_mode,captured_at,format_version,payload)
-			VALUES(?,?,?,?,?,?,1,?) ON CONFLICT(network_id,server_id,player_name) DO NOTHING`,
-			inv.NetworkID, inv.ServerID, inv.PlayerName, inv.PlayerUUID, inv.IdentityMode, inv.CapturedAt, inv.Payload)
+		res, err := tx.ExecContext(ctx, invSQL,
+			inv.NetworkID, inv.ServerID, inv.PlayerName, inv.PlayerUUID, inv.IdentityMode, inv.CapturedAt, 1, inv.Payload)
 		if err != nil {
 			return err
 		}
@@ -367,14 +377,17 @@ func (s *Service) Restore(ctx context.Context, id string) (Report, error) {
 	if report.RestoredAt != nil {
 		return report, nil
 	}
-	backup := filepath.Join(s.dir, "backups", "before-restore-"+id+"-"+securefs.ID()+".sqlite")
-	if err := s.db.Backup(ctx, backup); err != nil {
+	backupPath, err := s.db.Snapshot(ctx, filepath.Join(s.dir, "backups"), "before-restore-"+id+"-"+securefs.ID())
+	if err != nil {
 		return Report{}, err
 	}
 	now := time.Now().UTC()
 	report.RestoredAt = &now
-	report.RestoreBackup = filepath.Base(backup)
-	err = s.db.Transaction(ctx, func(tx *sql.Tx) error {
+	report.RestoreBackup = filepath.Base(backupPath)
+	err = s.db.Transaction(ctx, func(tx storage.Querier) error {
+		if _, err := storage.LockRevision(ctx, tx); err != nil {
+			return err
+		}
 		changed := false
 		for _, row := range report.Rows {
 			if row.Status != "add" {

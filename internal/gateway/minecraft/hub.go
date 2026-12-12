@@ -297,7 +297,14 @@ func (s *session) process() {
 				s.cancel()
 				return
 			}
-			_, err = s.hub.db.ExecContext(s.ctx, `INSERT INTO bridge_cursors(node_id,boot_id,sequence,updated_at) VALUES(?,?,?,?) ON CONFLICT(node_id,boot_id) DO UPDATE SET sequence=MAX(sequence,excluded.sequence),updated_at=excluded.updated_at`, s.node.ID, s.hello.BootID, e.Sequence, time.Now().UnixMilli())
+			cursorUpsert := `INSERT INTO bridge_cursors(node_id,boot_id,sequence,updated_at) VALUES(?,?,?,?) ON CONFLICT(node_id,boot_id) DO UPDATE SET sequence=MAX(bridge_cursors.sequence,excluded.sequence),updated_at=excluded.updated_at`
+			switch s.hub.db.Dialect() {
+			case storage.DialectPostgres:
+				cursorUpsert = `INSERT INTO bridge_cursors(node_id,boot_id,sequence,updated_at) VALUES(?,?,?,?) ON CONFLICT(node_id,boot_id) DO UPDATE SET sequence=GREATEST(bridge_cursors.sequence,excluded.sequence),updated_at=excluded.updated_at`
+			case storage.DialectMySQL:
+				cursorUpsert = `INSERT INTO bridge_cursors(node_id,boot_id,sequence,updated_at) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE sequence=GREATEST(sequence,VALUES(sequence)),updated_at=VALUES(updated_at)`
+			}
+			_, err = s.hub.db.ExecContext(s.ctx, cursorUpsert, s.node.ID, s.hello.BootID, e.Sequence, time.Now().UnixMilli())
 			if err != nil {
 				s.cancel()
 				return

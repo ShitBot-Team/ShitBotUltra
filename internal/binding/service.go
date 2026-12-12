@@ -179,7 +179,10 @@ func Insert(ctx context.Context, q storage.Querier, r Record, maxPlayers int) er
 }
 
 func (s *Service) Add(ctx context.Context, r Record) error {
-	return s.db.Transaction(ctx, func(tx *sql.Tx) error {
+	return s.db.Transaction(ctx, func(tx storage.Querier) error {
+		if _, err := storage.LockRevision(ctx, tx); err != nil {
+			return err
+		}
 		if err := Insert(ctx, tx, r, s.settings.MaxPlayersPerIdentity); err != nil {
 			return err
 		}
@@ -192,7 +195,10 @@ func (s *Service) Add(ctx context.Context, r Record) error {
 
 func (s *Service) Remove(ctx context.Context, network, name string, owner *adapter.Identity) (Record, error) {
 	var removed Record
-	err := s.db.Transaction(ctx, func(tx *sql.Tx) error {
+	err := s.db.Transaction(ctx, func(tx storage.Querier) error {
+		if _, err := storage.LockRevision(ctx, tx); err != nil {
+			return err
+		}
 		var err error
 		removed, err = Find(ctx, tx, network, name)
 		if err != nil {
@@ -224,7 +230,10 @@ func (s *Service) Authorize(ctx context.Context, node config.Node, player bridge
 		return bridge.LoginDecision{Allowed: true}, nil
 	}
 	var decision bridge.LoginDecision
-	err := s.db.Transaction(ctx, func(tx *sql.Tx) error {
+	err := s.db.Transaction(ctx, func(tx storage.Querier) error {
+		if _, err := storage.LockRevision(ctx, tx); err != nil {
+			return err
+		}
 		r, err := Find(ctx, tx, node.NetworkID, player.Name)
 		if fault.Is(err, "NOT_FOUND") {
 			return nil
@@ -289,9 +298,12 @@ func (s *Service) issue(ctx context.Context, network string, player bridge.Playe
 	}
 	c := cachedCode{player: player, code: fmt.Sprintf("%08d", n), expires: now.Add(time.Duration(s.settings.CodeTTLSeconds) * time.Second)}
 	salt := securefs.ID()
-	err = s.db.Transaction(ctx, func(tx *sql.Tx) error {
+	err = s.db.Transaction(ctx, func(tx storage.Querier) error {
 		// Recheck after the initial whitelist lookup: a concurrent administrator or
 		// redemption may have added this player before code issuance acquired the writer.
+		if _, err := storage.LockRevision(ctx, tx); err != nil {
+			return err
+		}
 		if _, err := Find(ctx, tx, network, player.Name); err == nil {
 			return fault.New("RETRY_LOGIN", "白名单已更新，请重新连接")
 		} else if !fault.Is(err, "NOT_FOUND") {
@@ -309,8 +321,13 @@ func (s *Service) issue(ctx context.Context, network string, player bridge.Playe
 		if expires <= now.UnixMilli() {
 			attempts = 0
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO bind_codes(network_id,player_name,player_uuid,identity_mode,code_hash,salt,expires_at,attempts) VALUES(?,?,?,?,?,?,?,?)
-		ON CONFLICT(network_id,player_name) DO UPDATE SET player_uuid=excluded.player_uuid,identity_mode=excluded.identity_mode,code_hash=excluded.code_hash,salt=excluded.salt,expires_at=excluded.expires_at,attempts=excluded.attempts`, network, player.Name, player.UUID, player.IdentityMode, digest(salt, c.code), salt, c.expires.UnixMilli(), attempts)
+		upsertCode := `INSERT INTO bind_codes(network_id,player_name,player_uuid,identity_mode,code_hash,salt,expires_at,attempts) VALUES(?,?,?,?,?,?,?,?)
+		ON CONFLICT(network_id,player_name) DO UPDATE SET player_uuid=excluded.player_uuid,identity_mode=excluded.identity_mode,code_hash=excluded.code_hash,salt=excluded.salt,expires_at=excluded.expires_at,attempts=excluded.attempts`
+		if tx.Dialect() == storage.DialectMySQL {
+			upsertCode = `INSERT INTO bind_codes(network_id,player_name,player_uuid,identity_mode,code_hash,salt,expires_at,attempts) VALUES(?,?,?,?,?,?,?,?)
+			ON DUPLICATE KEY UPDATE player_uuid=VALUES(player_uuid),identity_mode=VALUES(identity_mode),code_hash=VALUES(code_hash),salt=VALUES(salt),expires_at=VALUES(expires_at),attempts=VALUES(attempts)`
+		}
+		_, err = tx.ExecContext(ctx, upsertCode, network, player.Name, player.UUID, player.IdentityMode, digest(salt, c.code), salt, c.expires.UnixMilli(), attempts)
 		return err
 	})
 	if err != nil {
@@ -334,17 +351,37 @@ func (s *Service) Redeem(ctx context.Context, network, name, code string, owner 
 	now := time.Now().UTC()
 	var result Record
 	var rejected error
-	err := s.db.Transaction(ctx, func(tx *sql.Tx) error {
+	err := s.db.Transaction(ctx, func(tx storage.Querier) error {
 		// Rejected attempts still commit; returning the business error from this
 		// callback would roll the throttle back along with the attempted binding.
-		_, err := tx.ExecContext(ctx, `INSERT INTO bind_attempts(network_id,actor_key,attempts,expires_at) VALUES(?,?,1,?)
-		ON CONFLICT(network_id,actor_key) DO UPDATE SET attempts=CASE WHEN expires_at<=? THEN 1 ELSE attempts+1 END,expires_at=CASE WHEN expires_at<=? THEN excluded.expires_at ELSE expires_at END`, network, owner.Key(), now.Add(time.Duration(s.settings.AttemptWindowSeconds)*time.Second).UnixMilli(), now.UnixMilli(), now.UnixMilli())
-		if err != nil {
+		if _, err := storage.LockRevision(ctx, tx); err != nil {
 			return err
 		}
 		var attempts int
-		if err := tx.QueryRowContext(ctx, "SELECT attempts FROM bind_attempts WHERE network_id=? AND actor_key=?", network, owner.Key()).Scan(&attempts); err != nil {
+		var attemptExp int64
+		newExp := now.Add(time.Duration(s.settings.AttemptWindowSeconds) * time.Second).UnixMilli()
+		attemptQuery := "SELECT attempts, expires_at FROM bind_attempts WHERE network_id=? AND actor_key=?"
+		if tx.Dialect() != storage.DialectSQLite {
+			attemptQuery += " FOR UPDATE"
+		}
+		err := tx.QueryRowContext(ctx, attemptQuery, network, owner.Key()).Scan(&attempts, &attemptExp)
+		if errors.Is(err, sql.ErrNoRows) {
+			attempts = 1
+			if _, err := tx.ExecContext(ctx, "INSERT INTO bind_attempts(network_id,actor_key,attempts,expires_at) VALUES(?,?,1,?)", network, owner.Key(), newExp); err != nil {
+				return err
+			}
+		} else if err != nil {
 			return err
+		} else if attemptExp <= now.UnixMilli() {
+			attempts = 1
+			if _, err := tx.ExecContext(ctx, "UPDATE bind_attempts SET attempts=1, expires_at=? WHERE network_id=? AND actor_key=?", newExp, network, owner.Key()); err != nil {
+				return err
+			}
+		} else {
+			attempts++
+			if _, err := tx.ExecContext(ctx, "UPDATE bind_attempts SET attempts=? WHERE network_id=? AND actor_key=?", attempts, network, owner.Key()); err != nil {
+				return err
+			}
 		}
 		if attempts > s.settings.MaxAttempts {
 			rejected = fault.New("RATE_LIMITED", "验证尝试过多，请稍后再试")

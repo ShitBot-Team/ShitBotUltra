@@ -102,7 +102,7 @@ func (f *faultyDB) ExecContext(ctx context.Context, query string, args ...any) (
 	return f.Store.ExecContext(ctx, query, args...)
 }
 
-func (f *faultyDB) Transaction(ctx context.Context, fn func(*sql.Tx) error) error {
+func (f *faultyDB) Transaction(ctx context.Context, fn func(storage.Querier) error) error {
 	f.mu.Lock()
 	err := f.failNextTx
 	f.failNextTx = nil

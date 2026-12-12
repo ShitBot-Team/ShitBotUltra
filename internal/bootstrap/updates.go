@@ -14,11 +14,11 @@ func (e *Engine) ConfigureUpdates(options *update.Options) error {
 		return nil
 	}
 	service, err := updating.New(e.ctx, e.Dir, *options, func(ctx context.Context, id string) (string, string, error) {
-		database := filepath.Join(e.Dir, "backups", "before-update-"+id+".sqlite")
-		configuration := filepath.Join(e.Dir, "backups", "before-update-"+id+".yaml")
-		if err := e.DB.Backup(ctx, database); err != nil {
+		database, err := e.DB.Snapshot(ctx, filepath.Join(e.Dir, "backups"), "before-update-"+id)
+		if err != nil {
 			return "", "", err
 		}
+		configuration := filepath.Join(e.Dir, "backups", "before-update-"+id+".yaml")
 		doc, err := e.ConfigStore.Read()
 		if err != nil {
 			return "", "", err

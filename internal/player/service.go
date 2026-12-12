@@ -29,7 +29,8 @@ type Profile struct {
 
 // Recover closes sessions at their last persisted heartbeat, excluding downtime.
 func (s *Service) Recover(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE player_stats SET total_seconds=total_seconds+MAX(0,(last_seen_at-session_started_at)/1000),session_started_at=NULL WHERE session_started_at IS NOT NULL`)
+	expr := storage.IntSecondsExpr(s.db.Dialect(), "last_seen_at", "session_started_at")
+	_, err := s.db.ExecContext(ctx, `UPDATE player_stats SET total_seconds=total_seconds+`+expr+`,session_started_at=NULL WHERE session_started_at IS NOT NULL`)
 	return err
 }
 
@@ -69,7 +70,7 @@ func (s *Service) Apply(ctx context.Context, node config.Node, e bridge.Envelope
 		players[i].UUID = strings.ToLower(p.UUID)
 	}
 	now := time.Now().UnixMilli()
-	return s.db.Transaction(ctx, func(tx *sql.Tx) error {
+	return s.db.Transaction(ctx, func(tx storage.Querier) error {
 		claimed, err := storage.Claim(ctx, tx, "bridge:"+node.ID+":"+e.BootID, e.MessageID)
 		if err != nil || !claimed {
 			return err
@@ -95,18 +96,25 @@ func (s *Service) Apply(ctx context.Context, node config.Node, e bridge.Envelope
 			if err != nil {
 				return err
 			}
+			staleExpr := storage.IntSecondsExpr(tx.Dialect(), "last_seen_at", "session_started_at")
 			for _, name := range stale {
-				if _, err := tx.ExecContext(ctx, `UPDATE player_stats SET total_seconds=total_seconds+MAX(0,(last_seen_at-session_started_at)/1000),session_started_at=NULL WHERE network_id=? AND player_name=?`, node.NetworkID, name); err != nil {
+				if _, err := tx.ExecContext(ctx, `UPDATE player_stats SET total_seconds=total_seconds+`+staleExpr+`,session_started_at=NULL WHERE network_id=? AND player_name=?`, node.NetworkID, name); err != nil {
 					return err
 				}
 			}
 		}
+		leftExpr := storage.IntSecondsExpr(tx.Dialect(), "?", "session_started_at")
+		upsertStats := `INSERT INTO player_stats(network_id,player_name,player_uuid,identity_mode,total_seconds,session_started_at,last_seen_at,node_id,boot_id) VALUES(?,?,?,?,0,?,?,?,?)
+		ON CONFLICT(network_id,player_name) DO UPDATE SET player_uuid=excluded.player_uuid,identity_mode=excluded.identity_mode,session_started_at=COALESCE(player_stats.session_started_at,excluded.session_started_at),last_seen_at=excluded.last_seen_at,node_id=excluded.node_id,boot_id=excluded.boot_id`
+		if tx.Dialect() == storage.DialectMySQL {
+			upsertStats = `INSERT INTO player_stats(network_id,player_name,player_uuid,identity_mode,total_seconds,session_started_at,last_seen_at,node_id,boot_id) VALUES(?,?,?,?,0,?,?,?,?)
+			ON DUPLICATE KEY UPDATE player_uuid=VALUES(player_uuid),identity_mode=VALUES(identity_mode),session_started_at=COALESCE(session_started_at,VALUES(session_started_at)),last_seen_at=VALUES(last_seen_at),node_id=VALUES(node_id),boot_id=VALUES(boot_id)`
+		}
 		for _, p := range players {
 			if e.Type == "player.left" {
-				_, err = tx.ExecContext(ctx, `UPDATE player_stats SET total_seconds=total_seconds+MAX(0,(?-session_started_at)/1000),session_started_at=NULL,last_seen_at=? WHERE network_id=? AND player_name=? AND node_id=? AND boot_id=? AND session_started_at IS NOT NULL`, now, now, node.NetworkID, p.Name, node.ID, e.BootID)
+				_, err = tx.ExecContext(ctx, `UPDATE player_stats SET total_seconds=total_seconds+`+leftExpr+`,session_started_at=NULL,last_seen_at=? WHERE network_id=? AND player_name=? AND node_id=? AND boot_id=? AND session_started_at IS NOT NULL`, now, now, now, node.NetworkID, p.Name, node.ID, e.BootID)
 			} else {
-				_, err = tx.ExecContext(ctx, `INSERT INTO player_stats(network_id,player_name,player_uuid,identity_mode,total_seconds,session_started_at,last_seen_at,node_id,boot_id) VALUES(?,?,?,?,0,?,?,?,?)
-				ON CONFLICT(network_id,player_name) DO UPDATE SET player_uuid=excluded.player_uuid,identity_mode=excluded.identity_mode,session_started_at=COALESCE(player_stats.session_started_at,excluded.session_started_at),last_seen_at=excluded.last_seen_at,node_id=excluded.node_id,boot_id=excluded.boot_id`, node.NetworkID, p.Name, p.UUID, p.IdentityMode, now, now, node.ID, e.BootID)
+				_, err = tx.ExecContext(ctx, upsertStats, node.NetworkID, p.Name, p.UUID, p.IdentityMode, now, now, node.ID, e.BootID)
 			}
 			if err != nil {
 				return err
@@ -121,7 +129,8 @@ func (s *Service) Heartbeat(ctx context.Context, nodeID, bootID string) error {
 	return err
 }
 func (s *Service) Disconnect(ctx context.Context, nodeID, bootID string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE player_stats SET total_seconds=total_seconds+MAX(0,(last_seen_at-session_started_at)/1000),session_started_at=NULL WHERE node_id=? AND boot_id=? AND session_started_at IS NOT NULL`, nodeID, bootID)
+	expr := storage.IntSecondsExpr(s.db.Dialect(), "last_seen_at", "session_started_at")
+	_, err := s.db.ExecContext(ctx, `UPDATE player_stats SET total_seconds=total_seconds+`+expr+`,session_started_at=NULL WHERE node_id=? AND boot_id=? AND session_started_at IS NOT NULL`, nodeID, bootID)
 	return err
 }
 

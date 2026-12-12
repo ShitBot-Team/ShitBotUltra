@@ -27,10 +27,7 @@ import (
 const MaxSourceBytes = 64 << 20
 const maxRows = 20000
 
-type Database interface {
-	storage.Database
-	Backup(context.Context, string) error
-}
+type Database = storage.Database
 type Source struct {
 	ID           string `json:"id"`
 	NetworkID    string `json:"network_id"`
