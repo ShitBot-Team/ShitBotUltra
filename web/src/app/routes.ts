@@ -41,6 +41,14 @@ export const routes: RouteDef[] = [
     load: () => import('@/features/events/EventsPage.vue'),
   },
   {
+    id: 'groups',
+    group: 'connections',
+    title: '服务器群组',
+    description: '管理服务器群组、组内节点连接、独立白名单/黑名单、绑定策略与专属命令。',
+    icon: 'server',
+    load: () => import('@/features/groups/GroupsPage.vue'),
+  },
+  {
     id: 'nodes',
     group: 'connections',
     title: '服务器管理',

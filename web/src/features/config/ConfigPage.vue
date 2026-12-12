@@ -1,16 +1,20 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import { coreAPI } from '@/api/core';
 import PageShell from '@/components/PageShell.vue';
+import SettingsToolbar from '@/components/SettingsToolbar.vue';
+import UiBadge from '@/components/UiBadge.vue';
 import UiCard from '@/components/UiCard.vue';
 import UiField from '@/components/UiField.vue';
 import UiPre from '@/components/UiPre.vue';
 import UiSecretField from '@/components/UiSecretField.vue';
+import UiSelect from '@/components/UiSelect.vue';
 import UiStatusBadge from '@/components/UiStatusBadge.vue';
 import UiTextarea from '@/components/UiTextarea.vue';
 import { usePage } from '@/composables/usePage';
+import { useSettings } from '@/composables/useSettings';
 import { configurationAPI } from './api';
-import type { AppContext, Document, SecretCreateResult } from '@/types/api';
+import type { AppContext, DatabaseConfig, DatabaseStatus, Document, SecretCreateResult } from '@/types/api';
 
 interface ConfigSaveResponse {
   document: Document;
@@ -50,13 +54,16 @@ const s = reactive<{
 });
 
 const configDirty = computed(() => s.text !== s.original);
-const dirty = () => configDirty.value || !!s.secretValue;
+const dirty = () => configDirty.value || dbSettings.dirty() || !!s.secretValue;
 const validSecretName = computed(
   () =>
     /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(s.secretName) &&
     !s.secretName.endsWith('.') &&
     !/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(s.secretName.split('.')[0])
 );
+
+const dbStatus = ref<DatabaseStatus | null>(null);
+const dbTestResult = ref('');
 
 const view = usePage(props.context, {
   load,
@@ -66,11 +73,38 @@ const view = usePage(props.context, {
 const api = configurationAPI(view.signal);
 const core = coreAPI(view.signal);
 
+const dbSettings = useSettings(props.context, view, 'database', {
+  validate: (draft: DatabaseConfig) => {
+    const d = (draft.driver || 'sqlite').toLowerCase();
+    if (!['sqlite', 'mysql', 'postgres'].includes(d)) {
+      throw new Error('不支持的数据库驱动类型');
+    }
+    if ((d === 'mysql' || d === 'postgres') && !draft.dsn?.trim()) {
+      throw new Error('MySQL / PostgreSQL 需要填写连接串（或 file:/env: 引用）');
+    }
+  },
+});
+
 async function load() {
   if (configDirty.value && !confirm('重新读取将丢弃当前配置草稿。继续？')) return;
-  const doc = await api.document();
+  const [doc, status] = await Promise.all([
+    api.document(),
+    core.databaseStatus().catch(() => null),
+  ]);
   s.text = s.original = doc.text;
   s.revision = doc.revision;
+  dbStatus.value = status;
+  await dbSettings.load();
+}
+
+function testDatabase() {
+  if (!dbSettings.state.draft) return;
+  view.run(async () => {
+    dbTestResult.value = '';
+    const res = await core.testDatabase(dbSettings.state.draft as DatabaseConfig);
+    dbTestResult.value = `连接成功 (${res.driver}, ${res.latency_ms} ms)`;
+    view.notify(dbTestResult.value);
+  });
 }
 
 function validateConfig() {
@@ -103,13 +137,14 @@ function createSecret() {
   view.run(async () => {
     if (!validSecretName.value) throw new Error('请填写有效的凭据文件名');
     const value = s.secretValue.trim();
-    if (value && (value.length < 32 || value.length > 4096 || /[\r\n\0]/.test(value))) {
-      throw new Error('凭据内容须为 32–4096 字符，不能包含换行');
+    const minLen = s.secretName.endsWith('.dsn') ? 8 : 32;
+    if (value && (value.length < minLen || value.length > 4096 || /[\r\n\0]/.test(value))) {
+      throw new Error(`凭据内容须为 ${minLen}–4096 字符，不能包含换行`);
     }
     s.secret = (await api.secret(s.secretName, s.secretValue)) as unknown as SecretResponse;
     s.secretValue = '';
     s.revealSecret = false;
-    view.notify('凭据已创建，请把下面的引用填入连接配置。');
+    view.notify('凭据已创建，请把下面的引用填入连接或数据库配置。');
   });
 }
 
@@ -153,6 +188,71 @@ function updateAdminToken() {
 
 <template>
   <PageShell :task="view.task">
+    <UiCard title="数据库存储配置">
+      <p class="muted">
+        支持 SQLite（内置单文件）、MySQL 8+ 与 PostgreSQL 14+。修改驱动或连接串并保存后需重启 Core 生效；建议先在下方创建 <code>.dsn</code> 凭据文件（填入 <code>file:db.dsn</code>），避免把数据库密码明文放进 <code>config.yaml</code>。
+      </p>
+      <div v-if="dbStatus" class="actions">
+        <UiStatusBadge :value="dbStatus.connected ? 'connected' : 'error'" />
+        <UiBadge tone="accent">当前运行驱动：{{ dbStatus.driver.toUpperCase() }}</UiBadge>
+        <UiBadge>Ping 延迟：{{ dbStatus.latency_ms }} ms</UiBadge>
+      </div>
+
+      <template v-if="dbSettings.state.draft">
+        <div class="form-grid">
+          <UiSelect
+            label="数据库驱动"
+            :model-value="dbSettings.state.draft.driver || 'sqlite'"
+            :items="[
+              { value: 'sqlite', label: 'SQLite · 本地内嵌数据库（默认）' },
+              { value: 'mysql', label: 'MySQL 8+ / MariaDB' },
+              { value: 'postgres', label: 'PostgreSQL 14+' },
+            ]"
+            @update:model-value="v => { dbSettings.state.draft!.driver = v; dbTestResult = ''; }"
+          />
+          <UiField
+            label="DSN 连接串或凭据引用"
+            :model-value="dbSettings.state.draft.dsn"
+            :placeholder="dbSettings.state.draft.driver === 'mysql'
+              ? 'file:db.dsn 或 mysql://user:pass@127.0.0.1:3306/sbu'
+              : dbSettings.state.draft.driver === 'postgres'
+                ? 'file:db.dsn 或 postgres://user:pass@127.0.0.1:5432/sbu?sslmode=disable'
+                : '留空使用 data/core.sqlite'"
+            hint="支持 file:name.dsn / env:DB_DSN 引用或直连 URL。"
+            @update:model-value="v => { dbSettings.state.draft!.dsn = String(v); dbTestResult = ''; }"
+          />
+          <UiField
+            label="最大连接数（0 为默认）"
+            :model-value="dbSettings.state.draft.max_open_conns ?? 0"
+            type="number"
+            :min="0"
+            :max="256"
+            @update:model-value="v => (dbSettings.state.draft!.max_open_conns = Number(v))"
+          />
+          <UiField
+            label="最大空闲连接数（0 为默认）"
+            :model-value="dbSettings.state.draft.max_idle_conns ?? 0"
+            type="number"
+            :min="0"
+            :max="256"
+            @update:model-value="v => (dbSettings.state.draft!.max_idle_conns = Number(v))"
+          />
+        </div>
+        <div class="actions">
+          <button type="button" @click="testDatabase">测试数据库连接</button>
+          <UiBadge v-if="dbTestResult" tone="success">{{ dbTestResult }}</UiBadge>
+        </div>
+        <SettingsToolbar
+          section="database"
+          :revision="dbSettings.state.revision"
+          :dirty="dbSettings.dirty()"
+          :draft="dbSettings.state.draft"
+          @save="view.run(async () => { await dbSettings.save(); const doc = await api.document(); s.text = s.original = doc.text; s.revision = doc.revision; })"
+          @reload="view.run(() => dbSettings.load())"
+        />
+      </template>
+    </UiCard>
+
     <UiCard title="配置原文">
       <p class="muted">
         与各功能表单共用 config.yaml。保存前校验并备份，文件版本冲突时保留当前草稿；可先导出草稿，再重新读取最新配置合并。

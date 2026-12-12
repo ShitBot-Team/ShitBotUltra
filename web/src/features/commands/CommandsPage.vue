@@ -53,7 +53,9 @@ function createCommand(config: Partial<Configuration>): CommandRecord {
   const defaultNode = executableNodes(config)[0];
   return {
     name: '',
+    group_id: defaultNode?.network_id || '',
     node_id: defaultNode?.id || '',
+    route_ids: [],
     template: '',
     arguments: [],
     roles: ['moderator'],
@@ -62,17 +64,24 @@ function createCommand(config: Partial<Configuration>): CommandRecord {
   };
 }
 
+function routesForNode(config: Partial<Configuration>, nodeId?: string) {
+  return (config.routes || [])
+    .filter(r => r.commands && (!nodeId || (r.node_ids || []).includes(nodeId)))
+    .map(r => ({ id: r.id, label: `${r.id}${r.command_prefix ? ` (${r.command_prefix})` : ''}` }));
+}
+
 function validateCommands(commands: CommandRecord[], config: Partial<Configuration>): void {
-  if (commands.length > 256) throw new Error('最多可配置 256 个快捷命令');
-  const ids = new Set<string>();
+  if (commands.length > 512) throw new Error('最多可配置 512 个快捷命令');
+  const scopedIds = new Set<string>();
   const allowedNodes = config.nodes || [];
 
   for (const command of commands) {
     const argumentsList = command.arguments || [];
-    if (!localID.test(command.name) || ids.has(command.name) || reserved.has(command.name)) {
-      throw new Error(`命令名 ${command.name || '（空）'} 无效、重复或与内置命令重名`);
+    const scopeKey = `${command.node_id}\x1f${command.name}`;
+    if (!localID.test(command.name) || scopedIds.has(scopeKey) || reserved.has(command.name)) {
+      throw new Error(`命令名 ${command.name || '（空）'} 在节点 ${command.node_id} 无效、重复或与内置命令重名`);
     }
-    ids.add(command.name);
+    scopedIds.add(scopeKey);
 
     if (!allowedNodes.some(node => node.id === command.node_id && node.actions?.includes('command.execute'))) {
       throw new Error(`命令 ${command.name} 需要选择允许执行控制台命令的节点`);
@@ -138,7 +147,7 @@ function normalizeAdminRole(draft: CommandRecord) {
           label="目标节点"
           :model-value="draft.node_id"
           :items="executableNodeItems(config)"
-          @update:model-value="value => { draft.node_id = value; clearError(); }"
+          @update:model-value="value => { draft.node_id = value; draft.group_id = (config.nodes || []).find(n => n.id === value)?.network_id || ''; clearError(); }"
         />
         <UiField
           label="游戏控制台命令模板"
@@ -161,6 +170,14 @@ function normalizeAdminRole(draft: CommandRecord) {
       <p v-if="!executableNodes(config).length" class="muted">
         没有允许 command.execute 的节点，请先在“服务器管理”中启用对应动作权限。
       </p>
+
+      <UiChoices
+        v-if="routesForNode(config, draft.node_id).length"
+        label="限定可用消息路由（不选则允许该节点的全部命令路由）"
+        :model-value="draft.route_ids || []"
+        :items="routesForNode(config, draft.node_id)"
+        @update:model-value="value => { draft.route_ids = value; clearError(); }"
+      />
 
       <div class="form-section">
         <h3>参数与绑定</h3>

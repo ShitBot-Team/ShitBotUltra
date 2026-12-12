@@ -1,19 +1,97 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import AppIcon, { type IconName } from '@/components/AppIcon.vue';
 import PageShell from '@/components/PageShell.vue';
 import UiBadge from '@/components/UiBadge.vue';
+import UiCheckbox from '@/components/UiCheckbox.vue';
 import UiEmpty from '@/components/UiEmpty.vue';
+import UiModal from '@/components/UiModal.vue';
 import UiStatusBadge from '@/components/UiStatusBadge.vue';
 import UiTable from '@/components/UiTable.vue';
 import { coreAPI } from '@/api/core';
 import { usePage } from '@/composables/usePage';
 import { date, duration } from '@/utils/format';
-import type { AppContext, AppEvent, Dashboard } from '@/types/api';
+import type { AppContext, AppEvent, Dashboard, NodeConnection } from '@/types/api';
 
 const props = defineProps<{
   context: AppContext;
 }>();
+
+interface OverviewPrefs {
+  showMetrics: boolean;
+  showCoreHost: boolean;
+  showServerCards: boolean;
+  showNetworks: boolean;
+  showConnections: boolean;
+  showShortcuts: boolean;
+  showInstance: boolean;
+  showEvents: boolean;
+  showSetup: boolean;
+  autoRefresh: boolean;
+  hiddenNodes: string[];
+}
+
+const PREFS_KEY = 'sbu.overview.prefs';
+
+function defaultPrefs(): OverviewPrefs {
+  return {
+    showMetrics: true,
+    showCoreHost: true,
+    showServerCards: true,
+    showNetworks: true,
+    showConnections: true,
+    showShortcuts: true,
+    showInstance: true,
+    showEvents: true,
+    showSetup: true,
+    autoRefresh: true,
+    hiddenNodes: [],
+  };
+}
+
+function loadPrefs(): OverviewPrefs {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) return defaultPrefs();
+    const parsed = JSON.parse(raw) as Partial<OverviewPrefs>;
+    return {
+      ...defaultPrefs(),
+      ...parsed,
+      hiddenNodes: Array.isArray(parsed.hiddenNodes) ? parsed.hiddenNodes.map(String) : [],
+    };
+  } catch {
+    return defaultPrefs();
+  }
+}
+
+const prefs = reactive<OverviewPrefs>(loadPrefs());
+const prefsModalOpen = ref(false);
+
+function savePrefs() {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+function setPrefFlag<K extends keyof Omit<OverviewPrefs, 'hiddenNodes'>>(key: K, value: boolean) {
+  prefs[key] = value;
+  savePrefs();
+}
+
+function toggleNodeHidden(nodeID: string, hidden: boolean) {
+  const next = hidden
+    ? Array.from(new Set([...prefs.hiddenNodes, nodeID]))
+    : prefs.hiddenNodes.filter(id => id !== nodeID);
+  prefs.hiddenNodes = next;
+  savePrefs();
+}
+
+function resetPrefs() {
+  Object.assign(prefs, defaultPrefs());
+  savePrefs();
+}
 
 const protocolNames: Record<string, string> = {
   'onebot.v11': 'OneBot v11',
@@ -33,6 +111,7 @@ const eventNames: Record<string, string> = {
   'adapter.error': '机器人连接异常',
   'config.saved': '配置已保存',
   'bindings.changed': '玩家绑定已更新',
+  'blacklist.changed': '黑名单已更新',
   'players.changed': '玩家状态已更新',
   'delivery.failed': '消息未确认送达',
   'kick.unconfirmed': '玩家踢出结果未确认',
@@ -53,19 +132,40 @@ const eventNames: Record<string, string> = {
 };
 
 const summary = ref<Dashboard | null>(null);
+let pollTimer: ReturnType<typeof setInterval> | undefined;
 
 const view = usePage(props.context, {
   load: async () => {
     const [dashboard] = await Promise.all([api.dashboard(), props.context.refresh()]);
     summary.value = dashboard;
   },
+  dispose: () => {
+    if (pollTimer !== undefined) clearInterval(pollTimer);
+  },
 });
 
 const api = coreAPI(view.signal);
 
+onMounted(() => {
+  pollTimer = setInterval(() => {
+    if (!prefs.autoRefresh || view.task.busy || document.hidden) return;
+    api
+      .dashboard()
+      .then(d => {
+        summary.value = d;
+      })
+      .catch(() => {
+        /* periodic silent poll leaves current snapshot intact on transient errors */
+      });
+  }, 15000);
+});
+
 const data = computed(() => summary.value);
 const live = computed(() => props.context.state);
-const nodes = computed(() => live.value.connections.nodes || []);
+const hostMetrics = computed(() => data.value?.host_metrics || live.value.status.host_metrics);
+const nodes = computed<NodeConnection[]>(() => data.value?.node_statuses || live.value.connections.nodes || []);
+const visibleNodes = computed(() => nodes.value.filter(n => !prefs.hiddenNodes.includes(n.id)));
+const hiddenCount = computed(() => nodes.value.filter(n => prefs.hiddenNodes.includes(n.id)).length);
 const adapters = computed(() => live.value.connections.adapters || []);
 const connectedNodes = computed(() => nodes.value.filter(node => node.connected).length);
 const connectedAdapters = computed(
@@ -91,7 +191,7 @@ const metrics = computed<MetricItem[]>(() => {
     {
       label: '已知玩家',
       value: d?.counts.players,
-      detail: '当前运行网络内的玩家记录',
+      detail: '当前所有服务器群组内玩家记录',
       kind: 'users',
       tone: '',
     },
@@ -131,20 +231,20 @@ const steps = computed<SetupStep[]>(() => {
   if (!d) return [];
   return [
     {
-      title: '添加游戏节点',
-      text: d.nodes ? `已配置 ${d.nodes} 个节点` : '设置游戏网络、节点与连接凭据',
+      title: '划分群组与节点',
+      text: d.nodes ? `已配置 ${d.networks.length} 个群组 · ${d.nodes} 个节点` : '设置服务器群组、节点与连接凭据',
       complete: d.nodes > 0,
-      route: 'nodes',
+      route: 'groups',
     },
     {
       title: '连接机器人',
-      text: d.enabled_adapters ? `已启用 ${d.enabled_adapters} 个适配器` : '配置 OneBot 或 QQ 官方应用',
+      text: d.enabled_adapters ? `已启用 ${d.enabled_adapters} 个适配器` : '配置 OneBot、QQ 官方或 Discord',
       complete: d.enabled_adapters > 0,
       route: 'adapters',
     },
     {
       title: '设置消息路由',
-      text: d.routes ? `已配置 ${d.routes} 条路由` : '关联目标会话、节点与命令权限',
+      text: d.routes ? `已配置 ${d.routes} 条路由` : '关联目标会话、群组与命令权限',
       complete: d.routes > 0,
       route: 'routes',
     },
@@ -159,15 +259,10 @@ interface ShortcutItem {
 }
 
 const shortcuts = computed<ShortcutItem[]>(() => [
+  { id: 'groups', title: '服务器群组', detail: '群组策略与隔离名单', kind: 'server' },
   { id: 'bindings', title: '绑定与白名单', detail: '管理玩家准入', kind: 'link' },
   { id: 'routes', title: '消息路由', detail: '连接游戏与会话', kind: 'route' },
   { id: 'tasks', title: '定时任务', detail: '安排自动执行', kind: 'clock' },
-  {
-    id: 'rendering',
-    title: 'Chrome 渲染器',
-    detail: live.value.rendering.enabled ? '渲染器已启用' : '一键下载与配置浏览器',
-    kind: 'image',
-  },
 ]);
 
 function protocolName(type: string): string {
@@ -182,7 +277,23 @@ function eventTime(event: AppEvent): string | undefined {
   return (event as AppEvent & { time?: string }).time ?? event.at;
 }
 
+function formatBytes(bytes?: number): string {
+  if (!bytes || bytes <= 0) return '—';
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KiB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
+}
+
+function memoryPercent(used?: number, max?: number): number {
+  if (!used || !max || max <= 0) return 0;
+  return Math.min(100, Math.max(0, Math.round((used / max) * 100)));
+}
+
 function uptimeText(): string {
+  const sec = hostMetrics.value?.uptime_seconds;
+  if (typeof sec === 'number' && Number.isFinite(sec)) {
+    return sec < 60 ? 'Core 刚刚启动' : `已运行 ${duration(sec)}`;
+  }
   const startedAt = live.value.status.started_at;
   const elapsed = startedAt
     ? Math.max(0, Math.floor((Date.now() - new Date(startedAt).getTime()) / 1000))
@@ -202,7 +313,7 @@ function navigate(id: string) {
       <div>
         <span class="eyebrow">YOUR CORE, CONNECTED</span>
         <h2>服务器与群聊，都在这里。</h2>
-        <p class="muted">查看运行状态，管理玩家数据，安排每一天的自动化。</p>
+        <p class="muted">实时查看主程序与各服务器资源占用，管理多群组隔离与自动化。</p>
       </div>
       <div class="overview-hero-info">
         <UiStatusBadge :value="live.status.state" />
@@ -210,7 +321,23 @@ function navigate(id: string) {
       </div>
     </section>
 
-    <div class="metrics" aria-label="运行统计">
+    <div class="overview-toolbar">
+      <div class="actions">
+        <button type="button" @click="prefsModalOpen = true">
+          <AppIcon name="settings" :size="16" />
+          显示设置
+        </button>
+        <button v-if="hiddenCount > 0" type="button" @click="prefs.hiddenNodes = []; savePrefs()">
+          恢复已隐藏的 {{ hiddenCount }} 台服务器
+        </button>
+        <UiBadge :tone="prefs.autoRefresh ? 'success' : ''">
+          {{ prefs.autoRefresh ? '每 15 秒自动刷新' : '仅手动刷新' }}
+        </UiBadge>
+      </div>
+      <p class="muted">可根据需要隐藏任意模块或特定服务器监控卡片（仅影响当前浏览器）。</p>
+    </div>
+
+    <div v-if="prefs.showMetrics" class="metrics" aria-label="运行统计">
       <article
         v-for="metric in metrics"
         :key="metric.label"
@@ -228,7 +355,164 @@ function navigate(id: string) {
       </article>
     </div>
 
-    <section v-if="data && steps.some(step => !step.complete)" class="card setup-card">
+    <section v-if="prefs.showCoreHost" class="card">
+      <div class="dashboard-card-heading">
+        <h2>
+          <AppIcon name="activity" />
+          Core 主程序资源占用
+        </h2>
+        <button class="text-link" type="button" @click="prefsModalOpen = true">
+          显示设置
+          <AppIcon name="arrow" />
+        </button>
+      </div>
+      <div v-if="hostMetrics" class="telemetry-stats">
+        <div class="telemetry-stat">
+          <span>CPU 占用</span>
+          <strong>{{ hostMetrics.cpu_percent !== undefined ? `${hostMetrics.cpu_percent.toFixed(1)}%` : '采样中…' }}</strong>
+        </div>
+        <div class="telemetry-stat">
+          <span>进程驻留内存 (RSS)</span>
+          <strong>{{ formatBytes(hostMetrics.memory_rss_bytes || hostMetrics.sys_bytes) }}</strong>
+        </div>
+        <div class="telemetry-stat">
+          <span>Go 堆分配 / 系统申请</span>
+          <strong>{{ formatBytes(hostMetrics.heap_alloc_bytes) }} / {{ formatBytes(hostMetrics.heap_sys_bytes) }}</strong>
+        </div>
+        <div class="telemetry-stat">
+          <span>协程数 / CPU 核心 / 数据库</span>
+          <strong>{{ hostMetrics.goroutines }} · {{ hostMetrics.num_cpu }}C · {{ (hostMetrics.database_driver || 'sqlite').toUpperCase() }}</strong>
+        </div>
+      </div>
+      <p v-else class="muted">正在采集主程序运行指标…</p>
+    </section>
+
+    <section v-if="prefs.showServerCards" class="card">
+      <div class="dashboard-card-heading">
+        <h2>
+          <AppIcon name="server" />
+          服务器实时状态（{{ visibleNodes.length }} / {{ nodes.length }}）
+        </h2>
+        <div class="actions">
+          <button v-if="hiddenCount > 0" class="text-link" type="button" @click="prefs.hiddenNodes = []; savePrefs()">
+            显示全部 ({{ nodes.length }})
+          </button>
+          <button class="text-link" type="button" @click="navigate('groups')">
+            群组详情
+            <AppIcon name="arrow" />
+          </button>
+        </div>
+      </div>
+      <p class="dashboard-description">
+        展示每个接入节点的实时 CPU、内存、TPS/MSPT 与在线人数；点击卡片右上角可单独隐藏不想展示的服务器。
+      </p>
+
+      <div v-if="visibleNodes.length" class="telemetry-grid">
+        <article v-for="node in visibleNodes" :key="node.id" class="telemetry-card">
+          <div class="telemetry-card-head">
+            <div class="telemetry-card-title">
+              <strong>{{ node.id }}</strong>
+              <small>{{ node.network_id }} / {{ node.server_id }} · {{ node.platform || 'Minecraft' }}</small>
+            </div>
+            <div class="actions">
+              <UiStatusBadge :value="node.connected ? 'connected' : 'offline'" />
+              <button
+                type="button"
+                class="icon-button"
+                title="在主界面隐藏此服务器"
+                aria-label="在主界面隐藏此服务器"
+                @click="toggleNodeHidden(node.id, true)"
+              >
+                <AppIcon name="eyeOff" :size="15" />
+              </button>
+            </div>
+          </div>
+
+          <template v-if="node.connected && node.telemetry">
+            <div class="telemetry-stats">
+              <div class="telemetry-stat">
+                <span>在线人数</span>
+                <strong>{{ node.telemetry.online_players }} / {{ node.telemetry.max_players }}</strong>
+              </div>
+              <div class="telemetry-stat">
+                <span>TPS / MSPT</span>
+                <strong>
+                  {{ node.telemetry.tps !== undefined && node.telemetry.tps !== null ? node.telemetry.tps.toFixed(1) : '—' }}
+                  <template v-if="node.telemetry.mspt !== undefined && node.telemetry.mspt !== null">
+                    / {{ node.telemetry.mspt.toFixed(1) }}ms
+                  </template>
+                </strong>
+              </div>
+              <div class="telemetry-stat">
+                <span>游戏内存使用</span>
+                <strong>
+                  {{ formatBytes(node.telemetry.used_memory_bytes) }}
+                  <template v-if="node.telemetry.max_memory_bytes">
+                    / {{ formatBytes(node.telemetry.max_memory_bytes) }}
+                  </template>
+                </strong>
+              </div>
+              <div class="telemetry-stat">
+                <span>节点 CPU 占用</span>
+                <strong>
+                  {{ node.telemetry.cpu_percent !== undefined && node.telemetry.cpu_percent !== null ? `${node.telemetry.cpu_percent.toFixed(1)}%` : '未上报' }}
+                </strong>
+              </div>
+            </div>
+
+            <div v-if="node.telemetry.max_memory_bytes" class="telemetry-meter">
+              <div class="telemetry-meter-head">
+                <span>JVM / 进程内存率</span>
+                <span>{{ memoryPercent(node.telemetry.used_memory_bytes, node.telemetry.max_memory_bytes) }}%</span>
+              </div>
+              <progress
+                class="progress"
+                :value="memoryPercent(node.telemetry.used_memory_bytes, node.telemetry.max_memory_bytes)"
+                max="100"
+              />
+            </div>
+
+            <div v-if="node.telemetry.cpu_percent !== undefined && node.telemetry.cpu_percent !== null" class="telemetry-meter">
+              <div class="telemetry-meter-head">
+                <span>CPU 负载</span>
+                <span>{{ Math.min(100, Math.round(node.telemetry.cpu_percent)) }}%</span>
+              </div>
+              <progress
+                class="progress"
+                :value="Math.min(100, Math.max(0, Math.round(node.telemetry.cpu_percent)))"
+                max="100"
+              />
+            </div>
+
+            <small class="muted">采样时间：{{ date(node.telemetry.measured_at) }}</small>
+          </template>
+          <p v-else-if="node.connected" class="muted">
+            节点在线，正在等待或采样遥测指标（需启用 <code>tps.read</code>）。
+          </p>
+          <p v-else class="muted">服务器离线，暂无实时性能与资源指标。</p>
+        </article>
+      </div>
+      <UiEmpty
+        v-else-if="nodes.length"
+        title="已隐藏所有服务器卡片"
+        text="所有接入服务器均已在“显示设置”中设为隐藏。"
+      >
+        <template #action>
+          <button type="button" @click="prefs.hiddenNodes = []; savePrefs()">显示全部服务器</button>
+        </template>
+      </UiEmpty>
+      <UiEmpty
+        v-else
+        title="尚未配置服务器节点"
+        text="前往服务器群组或节点管理添加你的第一个 Minecraft 服务器。"
+      >
+        <template #action>
+          <button type="button" class="primary" @click="navigate('groups')">前往服务器群组</button>
+        </template>
+      </UiEmpty>
+    </section>
+
+    <section v-if="prefs.showSetup && data && steps.some(step => !step.complete)" class="card setup-card">
       <div class="card-heading">
         <h2>开始连接你的服务器</h2>
         <p class="muted">先完成配置，再重启 Core 使设置生效。下方步骤以当前运行配置为准。</p>
@@ -278,23 +562,23 @@ function navigate(id: string) {
       </div>
     </div>
 
-    <div class="dashboard-grid">
-      <div>
-        <section class="card">
+    <div v-if="prefs.showNetworks || prefs.showConnections || prefs.showShortcuts || prefs.showInstance || prefs.showEvents" class="dashboard-grid">
+      <div v-if="prefs.showNetworks || prefs.showConnections">
+        <section v-if="prefs.showNetworks" class="card">
           <div class="dashboard-card-heading">
             <h2>
               <AppIcon name="server" />
-              游戏网络
+              服务器群组 / 网络
             </h2>
-            <button class="text-link" type="button" @click="navigate('players')">
-              查看玩家
+            <button class="text-link" type="button" @click="navigate('groups')">
+              管理群组
               <AppIcon name="arrow" />
             </button>
           </div>
-          <p class="dashboard-description">按游戏网络查看玩家与白名单，连接状态随事件流更新。</p>
+          <p class="dashboard-description">按自定义服务器群组隔离玩家统计、白名单与绑定规则。</p>
           <template v-if="data?.networks.length">
             <UiTable
-              :headers="['网络', '玩家', '在线', '已绑定', '无账号名单', '节点']"
+              :headers="['群组', '玩家', '在线', '已绑定', '无账号名单', '节点']"
               :has-rows="true"
             >
               <tr v-for="network in data.networks" :key="network.id">
@@ -323,24 +607,23 @@ function navigate(id: string) {
               <span>历史未入名单玩家 {{ data.counts.unlisted }}</span>
               <span>统计读取于 {{ date(data.generated_at) }}</span>
             </div>
-            <p class="muted">玩家按“网络 + 玩家名”计数；跨网络不合并。</p>
           </template>
           <UiEmpty
             v-else-if="data"
-            title="还没有游戏网络"
-            text="添加服务器节点并设置网络后，即可在这里查看玩家数据。"
+            title="还没有服务器群组"
+            text="创建群组并关联服务器节点后，即可在这里查看群组数据。"
           >
             <template #action>
-              <button class="text-link" type="button" @click="navigate('nodes')">
-                添加服务器
+              <button class="text-link" type="button" @click="navigate('groups')">
+                前往配置
                 <AppIcon name="arrow" />
               </button>
             </template>
           </UiEmpty>
-          <p v-else class="muted">正在读取游戏网络…</p>
+          <p v-else class="muted">正在读取群组数据…</p>
         </section>
 
-        <section class="card">
+        <section v-if="prefs.showConnections" class="card">
           <div class="dashboard-card-heading">
             <h2>
               <AppIcon name="activity" />
@@ -412,8 +695,8 @@ function navigate(id: string) {
         </section>
       </div>
 
-      <div>
-        <section class="card">
+      <div v-if="prefs.showShortcuts || prefs.showInstance || prefs.showEvents">
+        <section v-if="prefs.showShortcuts" class="card">
           <div class="dashboard-card-heading">
             <h2>
               <AppIcon name="dashboard" />
@@ -439,7 +722,7 @@ function navigate(id: string) {
           </div>
         </section>
 
-        <section class="card">
+        <section v-if="prefs.showInstance" class="card">
           <div class="dashboard-card-heading">
             <h2>
               <AppIcon name="info" />
@@ -456,6 +739,8 @@ function navigate(id: string) {
             <dd>{{ live.status.version || '未提供' }}</dd>
             <dt>启动时间</dt>
             <dd>{{ date(live.status.started_at) }}</dd>
+            <dt>数据库引擎</dt>
+            <dd>{{ (hostMetrics?.database_driver || 'sqlite').toUpperCase() }}</dd>
             <dt>渲染服务</dt>
             <dd>
               <UiBadge :tone="live.rendering.enabled ? 'success' : ''">
@@ -475,7 +760,7 @@ function navigate(id: string) {
           </dl>
         </section>
 
-        <section class="card">
+        <section v-if="prefs.showEvents" class="card">
           <div class="dashboard-card-heading">
             <h2>
               <AppIcon name="clock" />
@@ -511,8 +796,46 @@ function navigate(id: string) {
       </div>
     </div>
 
-    <p v-if="data" class="snapshot-note">
-      玩家统计是读取时的快照，使用右上角“刷新”获取最新数据。
-    </p>
+    <UiModal
+      v-if="prefsModalOpen"
+      title="主界面显示设置"
+      subtitle="自主选择需要显示或隐藏的模块与具体服务器卡片；设置仅保留在当前浏览器本地。"
+      size="sm"
+      @close="prefsModalOpen = false"
+    >
+      <div class="form-section">
+        <h3>模块卡片显隐</h3>
+        <div class="form-grid">
+          <UiCheckbox label="顶部概览指标" :model-value="prefs.showMetrics" @update:model-value="v => setPrefFlag('showMetrics', v)" />
+          <UiCheckbox label="Core 主程序占用" :model-value="prefs.showCoreHost" @update:model-value="v => setPrefFlag('showCoreHost', v)" />
+          <UiCheckbox label="各服务器实时卡片" :model-value="prefs.showServerCards" @update:model-value="v => setPrefFlag('showServerCards', v)" />
+          <UiCheckbox label="群组与网络表格" :model-value="prefs.showNetworks" @update:model-value="v => setPrefFlag('showNetworks', v)" />
+          <UiCheckbox label="连接状态列" :model-value="prefs.showConnections" @update:model-value="v => setPrefFlag('showConnections', v)" />
+          <UiCheckbox label="常用操作" :model-value="prefs.showShortcuts" @update:model-value="v => setPrefFlag('showShortcuts', v)" />
+          <UiCheckbox label="实例信息" :model-value="prefs.showInstance" @update:model-value="v => setPrefFlag('showInstance', v)" />
+          <UiCheckbox label="最近动态" :model-value="prefs.showEvents" @update:model-value="v => setPrefFlag('showEvents', v)" />
+          <UiCheckbox label="新手指引" :model-value="prefs.showSetup" @update:model-value="v => setPrefFlag('showSetup', v)" />
+          <UiCheckbox label="每 15 秒自动刷新" :model-value="prefs.autoRefresh" @update:model-value="v => setPrefFlag('autoRefresh', v)" />
+        </div>
+      </div>
+
+      <div v-if="nodes.length" class="form-section">
+        <h3>逐台服务器显隐（勾选即显示）</h3>
+        <div class="choice-list">
+          <UiCheckbox
+            v-for="node in nodes"
+            :key="node.id"
+            :label="`${node.id} (${node.network_id})`"
+            :model-value="!prefs.hiddenNodes.includes(node.id)"
+            @update:model-value="visible => toggleNodeHidden(node.id, !visible)"
+          />
+        </div>
+      </div>
+
+      <template #footer>
+        <button type="button" @click="resetPrefs">恢复默认</button>
+        <button type="button" class="primary" @click="prefsModalOpen = false">完成</button>
+      </template>
+    </UiModal>
   </PageShell>
 </template>

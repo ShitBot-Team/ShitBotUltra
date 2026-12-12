@@ -76,7 +76,7 @@ const kickAllowedCount = computed(
           />
         </div>
         <p class="muted">
-          玩家首次进入游戏获取一次性验证码，再在机器人会话中发送 /bind 玩家名 验证码。白名单与绑定按游戏网络隔离。
+          以上为全局默认策略：玩家首次进入游戏获取一次性验证码，再在机器人会话中发送 /bind 玩家名 验证码。白名单、黑名单与绑定按服务器群组 / 网络隔离，可在“服务器群组”页面为单个群组覆写绑定限制与白名单开关。
         </p>
       </UiCard>
 
@@ -132,6 +132,9 @@ const kickAllowedCount = computed(
           以上统计来自配置文件，保存后需重启 Core。实际登录拦截取决于节点 login_gate 与游戏端实现；踢人还需要节点授予 player.kick 能力。
         </p>
         <div class="actions">
+          <button type="button" @click="view.run(() => context.navigate('groups'))">
+            配置群组独立策略
+          </button>
           <button type="button" @click="view.run(() => context.navigate('nodes'))">
             查看节点设置
           </button>

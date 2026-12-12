@@ -117,6 +117,7 @@ function createRoute(config: Partial<Configuration>): RouteRecord {
     to_game: true,
     to_bot: true,
     commands: true,
+    command_prefix: '',
     notifications: true,
     unbind_on_leave: false,
     bot_prefix: '',
@@ -129,6 +130,7 @@ function createRoute(config: Partial<Configuration>): RouteRecord {
 
 function validateRoutes(routes: RouteRecord[], config: Partial<Configuration>): void {
   const ids = new Set<string>();
+  const prefixesByConv = new Map<string, Set<string>>();
   for (const route of routes) {
     if (!localID.test(route.id) || ids.has(route.id)) {
       throw new Error('路由 ID 需唯一，使用 1–64 位字母、数字、点、下划线或短横线');
@@ -179,6 +181,22 @@ function validateRoutes(routes: RouteRecord[], config: Partial<Configuration>): 
     }
     if (textEncoder.encode(route.bot_prefix || '').length > 256 || textEncoder.encode(route.game_prefix || '').length > 256) {
       throw new Error(`路由 ${route.id} 的消息前缀不能超过 256 UTF-8 字节`);
+    }
+    const cmdPrefix = (route.command_prefix || '').trim();
+    if (textEncoder.encode(cmdPrefix).length > 64 || /[\r\n\0]/.test(cmdPrefix)) {
+      throw new Error(`路由 ${route.id} 的命令触发前缀无效或超过 64 字节`);
+    }
+    if (route.commands) {
+      const convKey = `${route.connection_id}\x1f${route.conversation.platform}\x1f${route.conversation.scope}\x1f${route.conversation.kind}\x1f${route.conversation.id}`;
+      let set = prefixesByConv.get(convKey);
+      if (!set) {
+        set = new Set<string>();
+        prefixesByConv.set(convKey, set);
+      }
+      if (set.has(cmdPrefix)) {
+        throw new Error('同一群聊绑定多条允许命令的路由时，请为它们填写不同的“命令触发前缀”（如 /cre）');
+      }
+      set.add(cmdPrefix);
     }
   }
 }
@@ -435,6 +453,12 @@ function toggleTargetNode(route: RouteRecord, nodeId: string, checked: boolean):
             :model-value="draft.game_prefix"
             placeholder="[MC] "
             @update:model-value="value => (draft.game_prefix = String(value))"
+          />
+          <UiField
+            label="命令触发前缀（多群组复用可选）"
+            :model-value="draft.command_prefix"
+            placeholder="留空则响应 /指令；多群组共用同群时可设为 #cre 或 /cre"
+            @update:model-value="value => (draft.command_prefix = String(value))"
           />
         </div>
       </div>

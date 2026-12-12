@@ -177,10 +177,10 @@ function formatCapabilities(capabilities?: string[]): string {
           @update:model-value="value => (draft.id = String(value))"
         />
         <UiField
-          label="网络 ID *"
+          label="网络 / 群组 ID *"
           :model-value="draft.network_id"
           placeholder="main"
-          hint="共享玩家身份、绑定与白名单的服务器使用同一网络。"
+          hint="共享玩家身份、绑定与白名单的服务器使用同一群组（对应“服务器群组”中的群组 ID）。"
           @update:model-value="value => (draft.network_id = String(value))"
         />
         <UiField
@@ -264,6 +264,9 @@ function formatCapabilities(capabilities?: string[]): string {
           text="保存节点配置并重启 Core，再在游戏端填写 Bridge 地址、节点 ID 与凭据。"
         />
         <div class="actions">
+          <button type="button" :disabled="view.task.busy" @click="view.run(() => ctx.navigate('groups'))">
+            管理服务器群组
+          </button>
           <button type="button" :disabled="view.task.busy" @click="view.run(() => ctx.navigate('routes'))">
             前往设置消息路由
           </button>

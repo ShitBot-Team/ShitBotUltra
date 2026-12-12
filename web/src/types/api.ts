@@ -7,6 +7,10 @@ import type {
   MessageRouteConfig,
   CommandConfig,
   TaskConfig,
+  DatabaseConfig,
+  ServerGroupConfig,
+  HostMetrics,
+  ServerPerformanceMetrics,
   NetworkSummary,
   NodeConnection,
   ObservedConversation,
@@ -26,6 +30,8 @@ export interface StatusInfo {
   uptime_seconds?: number;
   config_path?: string;
   storage_path?: string;
+  host_metrics?: HostMetrics;
+  nodes?: NodeConnection[];
 }
 
 export interface AdapterConnection {
@@ -262,6 +268,95 @@ export interface SessionState {
 export interface PageHooks {
   refresh: () => Promise<unknown> | void;
   dirty: () => boolean;
+}
+
+export interface ServerGroupDetail {
+  id: string;
+  name: string;
+  identity_mode: Player['identity_mode'];
+  whitelist_enabled: boolean;
+  binding: {
+    enabled: boolean;
+    code_ttl_seconds: number;
+    max_attempts: number;
+    attempt_window_seconds: number;
+    max_players_per_identity: number;
+    kick_on_unbind: boolean;
+  };
+  notes?: string;
+  counts: {
+    players: number;
+    online: number;
+    bound: number;
+    whitelist_only: number;
+    unlisted: number;
+  };
+  nodes: NodeConnection[];
+  routes: MessageRouteConfig[];
+  commands: CommandConfig[];
+  blacklist_count: number;
+}
+
+export interface BlacklistEntry {
+  network_id: string;
+  player_name: string;
+  player_uuid?: string;
+  reason?: string;
+  operator?: Identity;
+  created_at: string;
+}
+
+export interface CommandSimulationRequest {
+  command_name: string;
+  node_id?: string;
+  route_id?: string;
+  args: string[];
+  player_name?: string;
+}
+
+export interface CommandSimulationResult {
+  allowed: boolean;
+  group_id: string;
+  node_id: string;
+  command_name: string;
+  rendered_command?: string;
+  node_connected: boolean;
+  capability_ready: boolean;
+  in_cooldown: boolean;
+  resolved_player?: string;
+  checks: string[];
+  error_code?: string;
+  error_message?: string;
+}
+
+export interface CommandDiagnostic {
+  name: string;
+  group_id: string;
+  node_id: string;
+  route_ids?: string[];
+  require_binding: boolean;
+  cooldown_seconds: number;
+  node_connected: boolean;
+  allow_execute: boolean;
+  capability_ready: boolean;
+  ready: boolean;
+  issues: string[];
+}
+
+export interface DatabaseStatus {
+  driver: string;
+  connected: boolean;
+  latency_ms: number;
+  max_open: number;
+  max_idle: number;
+  has_secret: boolean;
+  error?: string;
+}
+
+export interface DatabaseTestResult {
+  ok: boolean;
+  driver: string;
+  latency_ms: number;
 }
 
 export interface AppContext {

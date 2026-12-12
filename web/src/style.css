@@ -529,3 +529,22 @@ progress.progress::-moz-progress-bar { background: linear-gradient(90deg, var(--
   .setup-card .setup-step > button { margin-left: 39px; }
   .connection-columns > div + div { border-left: 0; border-top: 1px solid var(--border); padding: 14px 0 0; }
 }
+
+/* Overview Resource Telemetry & Group Workspace */
+.telemetry-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin-bottom: 20px; }
+.telemetry-card { display: grid; gap: 10px; border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; background: var(--surface); box-shadow: var(--shadow); }
+.telemetry-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.telemetry-card-title { display: grid; gap: 2px; min-width: 0; }
+.telemetry-card-title strong { font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
+.telemetry-card-title small { font-size: 11px; color: var(--quiet); }
+.telemetry-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.telemetry-stat { display: grid; gap: 4px; padding: 8px 10px; border-radius: 8px; background: var(--surface-raised); border: 1px solid var(--border); }
+.telemetry-stat span { font-size: 11px; color: var(--quiet); }
+.telemetry-stat strong { font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.telemetry-meter { display: grid; gap: 5px; }
+.telemetry-meter-head { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.overview-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.visibility-chip-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.group-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 18px; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
+.group-tab { border-radius: 8px; padding: 6px 14px; font-size: 12px; font-weight: 600; background: var(--surface-raised); border: 1px solid var(--border); color: var(--muted); }
+.group-tab.active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
