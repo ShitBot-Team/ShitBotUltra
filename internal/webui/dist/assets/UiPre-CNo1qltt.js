@@ -1,0 +1,1 @@
+import{V as e,f as t,r as n,s as r,v as i}from"./runtime-core.esm-bundler-Wv7ZSPcj.js";import{o as a}from"./format-BnRcLL9q.js";var o={class:`output`},s=t({__name:`UiPre`,props:{value:{}},setup(t){let s=t,c=n(()=>typeof s.value==`string`?s.value:a(s.value));return(t,n)=>(i(),r(`pre`,o,e(c.value),1))}});export{s as t};

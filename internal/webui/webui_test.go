@@ -47,20 +47,13 @@ func TestNewStatusToggleAndAssetSelection(t *testing.T) {
 		t.Fatal("expected Status().Enabled = false after SetEnabled(false)")
 	}
 
-	// Verify asset tree selection matches the recorded source.sha256 rule.
-	assetsSub, err := fs.Sub(embedded, "assets")
+	wantServed, err := embedded.ReadFile("dist/index.html")
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantAssets, err := fs.ReadFile(assetsSub, "index.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantServed := wantAssets
-	if recorded, err := embedded.ReadFile("optimized/dist/source.sha256"); err == nil && strings.TrimSpace(string(recorded)) == digest(assetsSub) {
-		if distHTML, err := embedded.ReadFile("optimized/dist/index.html"); err == nil {
-			wantServed = distHTML
-		}
+	html := string(wantServed)
+	if strings.Contains(html, "<style") || strings.Contains(html, "style=") {
+		t.Fatal("dist/index.html must not contain inline styles under strict CSP")
 	}
 
 	svcEnabled := New(true)
@@ -70,38 +63,8 @@ func TestNewStatusToggleAndAssetSelection(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET / status = %d, want 200", rec.Code)
 	}
-	if rec.Body.String() != string(wantServed) {
-		t.Fatal("served index.html does not match expected embedded bundle selection")
-	}
-}
-
-func TestDigest(t *testing.T) {
-	fsA := fstest.MapFS{
-		"index.html":    {Data: []byte("<h1>hi</h1>")},
-		"sub":           {Mode: fs.ModeDir},
-		"sub/app.js":    {Data: []byte("console.log(1)")},
-	}
-	fsSame := fstest.MapFS{
-		"index.html": {Data: []byte("<h1>hi</h1>")},
-		"sub/app.js": {Data: []byte("console.log(1)")},
-	}
-	fsChanged := fstest.MapFS{
-		"index.html": {Data: []byte("<h1>hi</h1>")},
-		"sub/app.js": {Data: []byte("console.log(2)")},
-	}
-
-	dA := digest(fsA)
-	if len(dA) != 64 {
-		t.Fatalf("expected 64-char sha256 hex, got %q", dA)
-	}
-	if dA != digest(fsSame) {
-		t.Fatal("expected empty directory presence not to alter digest")
-	}
-	if dA == digest(fsChanged) {
-		t.Fatal("expected content change to alter digest")
-	}
-	if got := digest(failingFS{}); got != "" {
-		t.Fatalf("expected failing FS digest = \"\", got %q", got)
+	if rec.Body.String() != html {
+		t.Fatal("served index.html does not match embedded dist/index.html")
 	}
 }
 

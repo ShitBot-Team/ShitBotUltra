@@ -4,10 +4,7 @@ package webui
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"embed"
-	"encoding/hex"
-	"io"
 	"io/fs"
 	"net/http"
 	"strings"
@@ -15,10 +12,9 @@ import (
 	"time"
 )
 
-// assets is authored browser-module source, requiring no frontend build.
-// A maintainer-created Vite bundle is selected when optimized/dist exists.
+// dist contains the Vite-built Vue 3 + TypeScript + Tailwind CSS v4 bundle.
 //
-//go:embed assets optimized
+//go:embed dist
 var embedded embed.FS
 
 type Service struct {
@@ -31,39 +27,10 @@ type State struct {
 }
 
 func New(enabled bool) *Service {
-	files, _ := fs.Sub(embedded, "assets")
-	if recorded, err := embedded.ReadFile("optimized/dist/source.sha256"); err == nil && strings.TrimSpace(string(recorded)) == digest(files) {
-		if _, err := embedded.ReadFile("optimized/dist/index.html"); err == nil {
-			files, _ = fs.Sub(embedded, "optimized/dist")
-		}
-	}
+	files, _ := fs.Sub(embedded, "dist")
 	s := &Service{files: files}
 	s.enabled.Store(enabled)
 	return s
-}
-
-func digest(files fs.FS) string {
-	hash := sha256.New()
-	err := fs.WalkDir(files, ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		data, err := fs.ReadFile(files, name)
-		if err != nil {
-			return err
-		}
-		_, _ = io.WriteString(hash, name+"\x00")
-		_, _ = hash.Write(data)
-		_, _ = hash.Write([]byte{0})
-		return nil
-	})
-	if err != nil {
-		return ""
-	}
-	return hex.EncodeToString(hash.Sum(nil))
 }
 
 func (s *Service) SetEnabled(enabled bool) { s.enabled.Store(enabled) }
