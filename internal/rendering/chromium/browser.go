@@ -2,8 +2,10 @@ package chromium
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -14,14 +16,6 @@ import (
 	"github.com/ShitBot-Team/ShitBotUltra/internal/packagefs"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/securefs"
 	"github.com/ShitBot-Team/ShitBotUltra/sdk/render"
-	"github.com/chromedp/cdproto/browser"
-	"github.com/chromedp/cdproto/cdp"
-	"github.com/chromedp/cdproto/emulation"
-	"github.com/chromedp/cdproto/fetch"
-	"github.com/chromedp/cdproto/network"
-	"github.com/chromedp/cdproto/page"
-	cdpruntime "github.com/chromedp/cdproto/runtime"
-	"github.com/chromedp/chromedp"
 )
 
 type Browser struct {
@@ -37,16 +31,11 @@ type ProbeResult struct {
 	JSVersion string `json:"js_version"`
 }
 
-func startContext(ctx context.Context, executable string) (context.Context, context.CancelFunc) {
-	opts := append([]chromedp.ExecAllocatorOption{}, chromedp.DefaultExecAllocatorOptions[:]...)
-	opts = append(opts, chromedp.ExecPath(executable), chromedp.Flag("allow-file-access-from-files", false), chromedp.Flag("no-sandbox", false), chromedp.Flag("disable-extensions", true))
-	opts = append(opts, platformAllocatorOptions()...)
-	allocCtx, allocCancel := chromedp.NewExecAllocator(ctx, opts...)
-	chromeCtx, chromeCancel := chromedp.NewContext(allocCtx)
-	return chromeCtx, func() {
-		chromeCancel()
-		allocCancel()
-	}
+type cdpVersionResult struct {
+	Product   string `json:"product"`
+	Revision  string `json:"revision"`
+	UserAgent string `json:"userAgent"`
+	JSVersion string `json:"jsVersion"`
 }
 
 // Probe starts a temporary headless browser instance with the same sandbox-safe
@@ -57,24 +46,30 @@ func Probe(ctx context.Context, executable string) (ProbeResult, error) {
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	chromeCtx, stopChrome := startContext(probeCtx, executable)
-	defer stopChrome()
-	var result ProbeResult
-	err := chromedp.Run(chromeCtx, chromedp.ActionFunc(func(ctx context.Context) error {
-		_, product, revision, userAgent, jsVersion, err := browser.GetVersion().Do(ctx)
-		if err != nil {
-			return err
-		}
-		result = ProbeResult{
-			Product:   strings.TrimSpace(product),
-			Revision:  strings.TrimSpace(revision),
-			UserAgent: strings.TrimSpace(userAgent),
-			JSVersion: strings.TrimSpace(jsVersion),
-		}
-		return nil
-	}))
+	bp, err := startBrowserProcess(probeCtx, executable)
 	if err != nil {
 		return ProbeResult{}, err
+	}
+	defer bp.Close()
+	return probeEndpoint(probeCtx, bp.wsURL)
+}
+
+func probeEndpoint(ctx context.Context, wsURL string) (ProbeResult, error) {
+	client, err := dialCDP(ctx, wsURL)
+	if err != nil {
+		return ProbeResult{}, err
+	}
+	defer client.Close()
+
+	var ver cdpVersionResult
+	if err := client.Call(ctx, "", "Browser.getVersion", nil, &ver); err != nil {
+		return ProbeResult{}, err
+	}
+	result := ProbeResult{
+		Product:   strings.TrimSpace(ver.Product),
+		Revision:  strings.TrimSpace(ver.Revision),
+		UserAgent: strings.TrimSpace(ver.UserAgent),
+		JSVersion: strings.TrimSpace(ver.JSVersion),
 	}
 	if result.Product == "" {
 		return ProbeResult{}, errors.New("browser returned empty product version")
@@ -122,28 +117,94 @@ func (b Browser) Capture(ctx context.Context, dir string, manifest render.Manife
 	})}
 	defer assets.Close()
 	go func() { _ = assets.Serve(listener) }()
-	chromeCtx, stopChrome := startContext(ctx, b.Executable)
-	defer stopChrome()
-	// This context owns exactly one process and page. Cancellation releases both;
-	// a failed browser is replaced naturally by the next job.
-	chromedp.ListenTarget(chromeCtx, func(event any) {
-		paused, ok := event.(*fetch.EventRequestPaused)
-		if !ok {
+
+	bp, err := startBrowserProcess(ctx, b.Executable)
+	if err != nil {
+		return nil, err
+	}
+	defer bp.Close()
+
+	entry := origin + (&url.URL{Path: prefix + manifest.Entry}).String()
+	return b.captureEndpoint(ctx, bp.wsURL, origin+prefix, entry, manifest, request)
+}
+
+func (b Browser) captureEndpoint(ctx context.Context, wsURL, allowedPrefix, entry string, manifest render.Manifest, request render.Request) ([]byte, error) {
+	client, err := dialCDP(ctx, wsURL)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+
+	var ver cdpVersionResult
+	if err := client.Call(ctx, "", "Browser.getVersion", nil, &ver); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(ver.Product) != b.Version {
+		return nil, errors.New("Chromium version does not match configured browser_version")
+	}
+
+	var targetResp struct {
+		TargetID string `json:"targetId"`
+	}
+	if err := client.Call(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank"}, &targetResp); err != nil {
+		return nil, err
+	}
+	var attachResp struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := client.Call(ctx, "", "Target.attachToTarget", map[string]any{"targetId": targetResp.TargetID, "flatten": true}, &attachResp); err != nil {
+		return nil, err
+	}
+	sessionID := attachResp.SessionID
+
+	loadCh := make(chan struct{}, 1)
+	client.SetEventHandler(func(evSession, method string, params json.RawMessage) {
+		if evSession != sessionID {
 			return
 		}
-		go func() {
-			target := chromedp.FromContext(chromeCtx).Target
-			if target == nil {
+		switch method {
+		case "Page.loadEventFired":
+			select {
+			case loadCh <- struct{}{}:
+			default:
+			}
+		case "Fetch.requestPaused":
+			var paused struct {
+				RequestID string `json:"requestId"`
+				Request   struct {
+					URL string `json:"url"`
+				} `json:"request"`
+			}
+			if json.Unmarshal(params, &paused) != nil || paused.RequestID == "" {
 				return
 			}
-			execution := cdp.WithExecutor(chromeCtx, target)
-			if strings.HasPrefix(paused.Request.URL, origin+prefix) || strings.HasPrefix(paused.Request.URL, "data:") {
-				_ = fetch.ContinueRequest(paused.RequestID).Do(execution)
-			} else {
-				_ = fetch.FailRequest(paused.RequestID, network.ErrorReasonBlockedByClient).Do(execution)
-			}
-		}()
+			go func() {
+				if strings.HasPrefix(paused.Request.URL, allowedPrefix) || strings.HasPrefix(paused.Request.URL, "data:") {
+					_ = client.Call(ctx, sessionID, "Fetch.continueRequest", map[string]any{"requestId": paused.RequestID}, nil)
+				} else {
+					_ = client.Call(ctx, sessionID, "Fetch.failRequest", map[string]any{"requestId": paused.RequestID, "errorReason": "BlockedByClient"}, nil)
+				}
+			}()
+		}
 	})
+
+	if err := client.Call(ctx, sessionID, "Page.enable", nil, nil); err != nil {
+		return nil, err
+	}
+	if err := client.Call(ctx, sessionID, "Fetch.enable", map[string]any{
+		"patterns": []map[string]any{{"urlPattern": "*"}},
+	}, nil); err != nil {
+		return nil, err
+	}
+	if err := client.Call(ctx, sessionID, "Emulation.setDeviceMetricsOverride", map[string]any{
+		"width":             int64(request.Width),
+		"height":            int64(request.Height),
+		"deviceScaleFactor": request.Scale,
+		"mobile":            false,
+	}, nil); err != nil {
+		return nil, err
+	}
+
 	if len(request.Theme) == 0 {
 		request.Theme = json.RawMessage(`{}`)
 	}
@@ -152,44 +213,61 @@ func (b Browser) Capture(ctx context.Context, dir string, manifest render.Manife
 		return nil, err
 	}
 	initScript := `globalThis.__sbuReady=false;Object.defineProperty(globalThis,"ultra",{writable:false,value:Object.freeze({context:` + string(contextData) + `,ready:()=>{globalThis.__sbuReady=true;}})});`
+	if err := client.Call(ctx, sessionID, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": initScript}, nil); err != nil {
+		return nil, err
+	}
+
+	var navResp struct {
+		ErrorText string `json:"errorText"`
+	}
+	if err := client.Call(ctx, sessionID, "Page.navigate", map[string]any{"url": entry}, &navResp); err != nil {
+		return nil, err
+	}
+	if navResp.ErrorText != "" {
+		return nil, fmt.Errorf("navigation failed: %s", navResp.ErrorText)
+	}
+	select {
+	case <-loadCh:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+
 	css, _ := json.Marshal(request.CSS)
-	entry := origin + (&url.URL{Path: prefix + manifest.Entry}).String()
-	var output []byte
-	err = chromedp.Run(chromeCtx,
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			_, product, _, _, _, err := browser.GetVersion().Do(ctx)
-			if err != nil {
-				return err
-			}
-			if product != b.Version {
-				return errors.New("Chromium version does not match configured browser_version")
-			}
-			return nil
-		}),
-		fetch.Enable().WithPatterns([]*fetch.RequestPattern{{URLPattern: "*"}}),
-		emulation.SetDeviceMetricsOverride(int64(request.Width), int64(request.Height), request.Scale, false),
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			_, err := page.AddScriptToEvaluateOnNewDocument(initScript).Do(ctx)
-			return err
-		}),
-		chromedp.Navigate(entry),
-		chromedp.Evaluate(`(()=>{const style=document.createElement('style');style.textContent=`+string(css)+`;document.head.appendChild(style)})()`, nil),
-		chromedp.Poll(`globalThis.__sbuReady===true`, nil, chromedp.WithPollingInterval(50*time.Millisecond)),
-		chromedp.Evaluate(`(async()=>{await document.fonts.ready;await Promise.all(Array.from(document.images).map(image=>image.complete?Promise.resolve():new Promise(resolve=>{image.onload=resolve;image.onerror=resolve})));await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))})()`, nil, func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams { return p.WithAwaitPromise(true) }),
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			format := page.CaptureScreenshotFormatPng
-			if request.Format == "jpeg" {
-				format = page.CaptureScreenshotFormatJpeg
-			}
-			capture := page.CaptureScreenshot().WithFormat(format).WithCaptureBeyondViewport(false).WithClip(&page.Viewport{X: 0, Y: 0, Width: float64(request.Width), Height: float64(request.Height), Scale: 1})
-			if request.Format == "jpeg" {
-				capture = capture.WithQuality(90)
-			}
-			var err error
-			output, err = capture.Do(ctx)
-			return err
-		}),
-	)
+	if _, err := evaluateJS(ctx, client, sessionID, `(()=>{const style=document.createElement('style');style.textContent=`+string(css)+`;document.head.appendChild(style)})()`, false); err != nil {
+		return nil, err
+	}
+	if err := pollReady(ctx, client, sessionID); err != nil {
+		return nil, err
+	}
+	if _, err := evaluateJS(ctx, client, sessionID, `(async()=>{await document.fonts.ready;await Promise.all(Array.from(document.images).map(image=>image.complete?Promise.resolve():new Promise(resolve=>{image.onload=resolve;image.onerror=resolve})));await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))})()`, true); err != nil {
+		return nil, err
+	}
+
+	format := "png"
+	if request.Format == "jpeg" {
+		format = "jpeg"
+	}
+	captureParams := map[string]any{
+		"format":                format,
+		"captureBeyondViewport": false,
+		"clip": map[string]any{
+			"x":      0,
+			"y":      0,
+			"width":  float64(request.Width),
+			"height": float64(request.Height),
+			"scale":  1,
+		},
+	}
+	if format == "jpeg" {
+		captureParams["quality"] = 90
+	}
+	var shotResp struct {
+		Data string `json:"data"`
+	}
+	if err := client.Call(ctx, sessionID, "Page.captureScreenshot", captureParams, &shotResp); err != nil {
+		return nil, err
+	}
+	output, err := base64.StdEncoding.DecodeString(shotResp.Data)
 	if err != nil {
 		return nil, err
 	}
@@ -197,4 +275,56 @@ func (b Browser) Capture(ctx context.Context, dir string, manifest render.Manife
 		return nil, errors.New("render output exceeds size limit")
 	}
 	return output, nil
+}
+
+func pollReady(ctx context.Context, client *cdpClient, sessionID string) error {
+	for {
+		val, err := evaluateJS(ctx, client, sessionID, `Boolean(globalThis.__sbuReady===true)`, false)
+		if err != nil {
+			return err
+		}
+		var ready bool
+		if json.Unmarshal(val, &ready) == nil && ready {
+			return nil
+		}
+		timer := time.NewTimer(50 * time.Millisecond)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		}
+	}
+}
+
+func evaluateJS(ctx context.Context, client *cdpClient, sessionID, expression string, awaitPromise bool) (json.RawMessage, error) {
+	var resp struct {
+		Result struct {
+			Value json.RawMessage `json:"value"`
+		} `json:"result"`
+		ExceptionDetails *struct {
+			Text      string `json:"text"`
+			Exception *struct {
+				Description string `json:"description"`
+			} `json:"exception"`
+		} `json:"exceptionDetails"`
+	}
+	err := client.Call(ctx, sessionID, "Runtime.evaluate", map[string]any{
+		"expression":    expression,
+		"awaitPromise":  awaitPromise,
+		"returnByValue": true,
+	}, &resp)
+	if err != nil {
+		return nil, err
+	}
+	if resp.ExceptionDetails != nil {
+		if resp.ExceptionDetails.Exception != nil && resp.ExceptionDetails.Exception.Description != "" {
+			return nil, errors.New(resp.ExceptionDetails.Exception.Description)
+		}
+		if resp.ExceptionDetails.Text != "" {
+			return nil, errors.New(resp.ExceptionDetails.Text)
+		}
+		return nil, errors.New("script evaluation failed")
+	}
+	return resp.Result.Value, nil
 }
