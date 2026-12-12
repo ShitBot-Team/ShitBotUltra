@@ -1,15 +1,41 @@
 # Third-party notices
 
-## Vue
+## Frontend UI Dependencies
 
+### Vue
 - Project: Vue.js
 - Author: Evan You and Vue contributors
-- Version: 3.5.13
+- Version: 3.5.47
 - Source: https://github.com/vuejs/core
-- Package: https://registry.npmjs.org/vue/-/vue-3.5.13.tgz
-- License: MIT; full text in `internal/webui/assets/vendor/LICENSE`
-- Vendored file: unmodified `vue.runtime.esm-browser.prod.js`
-- Integrity and file digest: `internal/webui/assets/vendor/PROVENANCE.json`
+- License: MIT
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2018-present, Yuxi (Evan) You
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+```
+
+### Tailwind CSS
+- Project: Tailwind CSS
+- Version: 4.3.5
+- Source: https://github.com/tailwindlabs/tailwindcss
+- License: MIT
+
+### @lucide/vue
+- Project: Lucide Vue
+- Version: 1.90.0
+- Source: https://github.com/lucide-icons/lucide
+- License: ISC
 
 ## Image templates
 

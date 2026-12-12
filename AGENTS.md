@@ -2,7 +2,7 @@
 
 - **Repository**: `ShitBot-Team/ShitBotUltra`
 - **Component**: `shitbotteam.ultra.core` (`github.com/ShitBot-Team/ShitBotUltra`), `shitbotteam.ultra.webui`
-- **Stack**: Go 1.24+, pure-Go SQLite (`modernc.org/sqlite`), embedded Vue 3 ES modules + optional Vite/TypeScript bundle
+- **Stack**: Go 1.24+, pure-Go SQLite (`modernc.org/sqlite`), embedded Vue 3 + TypeScript + Tailwind CSS v4 bundle (Vite)
 - **License**: `AGPL-3.0-only` (`ShitBot-Team and contributors`)
 
 > **Precedence**: Explicit user instructions override file rules. `AGENTS.md` is the single agent instruction file in every repository; do not recreate `agent.md`.
@@ -31,8 +31,8 @@
 - `internal/gateway/minecraft/` — WebSocket MC Bridge v1 hub
 - `internal/importer/shitbot/{importer,jobs,easybot}.go` — ShitBot schema 7 & EasyBot SQLite importer
 - `internal/rendering/{browser,browser_sources,browser_archive,catalog,service}.go` — Headless browser manager (CfT / npmmirror / custom + CDP probe) & template rendering
-- `internal/webui/assets/` — Authored build-free Vue 3 ESM frontend (`favicon.png`, `logo.png`, `features/`, `styles/`)
-- `web/` — Optional TypeScript/Vite check & optimizer (`vite.config.mjs` outputs `internal/webui/optimized/dist/`)
+- `web/` — Vue 3 + TypeScript + Tailwind CSS v4 frontend source (`vite.config.ts` builds to `internal/webui/dist/`)
+- `internal/webui/` — Go `embed.FS` serving the compiled WebUI bundle from `internal/webui/dist/` with strict CSP headers
 - `docs/`, `examples/` — User/developer documentation, sample YAML config, hello plugin
 - `.github/workflows/{ci.yml,publish-release.yml}` — Go/WebUI CI & unified release publisher (Core + latest CLI & Desktop release builds)
 
@@ -45,7 +45,7 @@ go test -count=1 ./...
 go run ./cmd/core --version
 ```
 
-Optional WebUI TypeScript/Vite build:
+WebUI TypeScript check & Vite production bundle (`internal/webui/dist/`):
 
 ```bash
 cd web && npm ci && npm run build
@@ -58,7 +58,7 @@ cd web && npm ci && npm run build
 3. **Configuration & token security**: Config lives in a single `config.yaml` with ETag conflict checks, exclusive `run/` instance lock, and `secrets/admin.token` (`admin123` default on first init; non-loopback listeners reject `admin123` with `INSECURE_DEFAULT_TOKEN`; online rotation via `PUT /api/v1/admin-token`).
 4. **Multi-platform identity**: Treat all bot identities as scoped (`platform`, `scope`, `chat_id` / `account_id`). Preserve reply message IDs and forbid `unbind_on_leave` on platforms lacking reliable per-channel leave signals (`qq.official`, `discord`).
 5. **Safe imports & updates**: `internal/importer/shitbot` validates sizes/codecs strictly and backs up SQLite before commit/restore. Host updates verify GitHub Releases solely via HTTPS + SHA-256 (`digest` or `SHA256SUMS.txt`); never introduce release `.sig` keys. Browser downloads enforce TLS and public-IP SSRF checks (loopback allowed only in test helpers).
-6. **WebUI consistency**: Edits under `internal/webui/assets/` must run natively without a Node build step (strict ESM + CSP without inline styles) and stay compatible with `web/` Vite bundling.
+6. **WebUI consistency**: Author pages under `web/src/` using Vue 3 `<script setup lang="ts">` and Tailwind CSS v4 without inline `style` attributes or runtime template compilation (strict CSP `style-src 'self'`). Rebuild committed assets in `internal/webui/dist/` via `cd web && npm run build` whenever `web/` changes.
 
 ## 5. Git, Release & Licensing Rules
 

@@ -108,16 +108,17 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Verify embedded assets and build bundle
+      - name: Verify source assets and build bundle
         shell: bash
         run: |
-          test -f internal/webui/assets/index.html
-          test -f internal/webui/assets/logo.png
-          test -f internal/webui/assets/favicon.png
+          test -f web/index.html
+          test -f web/public/logo.png
+          test -f web/public/favicon.png
           cd web
           npm ci
           npm run build
-          test -f ../internal/webui/optimized/dist/index.html
-          test -f ../internal/webui/optimized/dist/logo.png
-          test -f ../internal/webui/optimized/dist/favicon.png
-          test -f ../internal/webui/optimized/dist/source.sha256
+          test -f ../internal/webui/dist/index.html
+          test -f ../internal/webui/dist/logo.png
+          test -f ../internal/webui/dist/favicon.png
+          grep -q '/assets/.*\.js' ../internal/webui/dist/index.html
+          grep -q '/assets/.*\.css' ../internal/webui/dist/index.html

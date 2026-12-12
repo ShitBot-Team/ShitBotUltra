@@ -30,9 +30,9 @@ Core 自带轻量化 WebUI 控制台，与管理 API 共用同一监听端口（
 
 ## 构建与源码结构（给开发者）
 
-WebUI 源码全部位于 [internal/webui/assets/](../internal/webui/assets/)，采用可直接运行的原生 Vue 3 ES Modules（严格兼容 Core 的 CSP，无内联样式、无外链 CDN）：
+WebUI 源码全部位于 [web/src/](../web/src/)，基于 **Vue 3 + TypeScript + Tailwind CSS v4**（严格兼容 Core 的 CSP，无内联样式、无外链 CDN、无运行时模板编译）：
 
-- **按功能模块化**：页面按需懒加载，每个功能独立放在 `features/<name>/page.js` 与 `api.js`，路由表统一由 `app/routes.js` 注册。
-- **零构建直接运行，也支持 Vite 优化打包**：平时修改 `internal/webui/assets/` 后重新运行 Core 即可直接生效；进入 `web/` 执行 `npm ci && npm run build` 可运行 TypeScript 类型检查并将合并压缩产物输出到 `internal/webui/optimized/dist/`。Core 会校验源码内容摘要，仅当优化产物与当前源码完全匹配时启用，否则自动回退至原生 ES 模块，避免源码和构建产物脱节。
+- **按功能模块化**：页面按需懒加载，每个功能独立放在 `web/src/features/<name>/*Page.vue` 与 `api.ts`，路由表统一由 `web/src/app/routes.ts` 注册。
+- **Vite 编译并嵌入 Core**：修改前端源码后，在 `web/` 执行 `npm ci && npm run build`（运行 `vue-tsc --noEmit && vite build`），编译产物输出并提交至 [internal/webui/dist/](../internal/webui/dist/)，由 Go `//go:embed dist` 直接打包进单二进制中（无 Node 环境也可直接执行 `go build`）。开发调试时也可在 `web/` 执行 `npm run dev` 启动 Vite 热更新代理。
 
 需要新增控制台页面时，请先阅读 [WebUI 功能开发指南](webui-development.md)。

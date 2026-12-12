@@ -21,7 +21,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 我们尊重并保留所有被引入或适配的第三方开源作品署名，详细清单请参阅根目录 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)：
 
 - **图片渲染模板**：内置在线人数、玩家资料卡与性能监控模板适配自 **BaiZhouziYou** 维护的 [EasyBot Image Templates](https://github.com/BaizhouziYou/easybot-image-templates)（`AGPL-3.0-only`，另含上游 `NOTICE.md` 与 `ADDITIONAL_TERMS.md`；随附 `liquidGL`、`html2canvas` 为 MIT，字体 `Noto Sans SC` 为 SIL OFL 1.1），可在模板详情及 WebUI / Desktop 的 **关于与致谢** 页面查看作者与上游链接。
-- **前端运行库**：WebUI 内置 Vue 3（v3.5.13，MIT License），连同对应的开源许可声明随源码保存在 `internal/webui/assets/vendor/`。
+- **前端框架与组件**：WebUI 基于 Vue 3（`3.5.47`，MIT License）、Tailwind CSS v4（`4.3.5`，MIT License）与 `@lucide/vue`（`1.90.0`，ISC License）构建，依赖与许可详情见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) 及 `web/package-lock.json`。
 - **无头浏览器组件**：用户通过 **ChromeHeadlessShell** 一键下载功能获取的浏览器二进制文件仍受 Chromium / Google Chrome for Testing 各自发行条款与声明约束，不并入本仓库的 `AGPL-3.0-only` 源码范围。
 
 ---
