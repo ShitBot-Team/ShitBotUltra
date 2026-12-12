@@ -113,13 +113,16 @@ type Command struct {
 // TPS is Minecraft ticks per second, never Core throughput or request rate.
 // A nil TPS means the game platform cannot provide a TPS measurement.
 type ServerPerformance struct {
-	MeasuredAt      time.Time `json:"measured_at"`
-	TPS             *float64  `json:"tps"`
-	TPS5Minutes     *float64  `json:"tps_5m,omitempty"`
-	TPS15Minutes    *float64  `json:"tps_15m,omitempty"`
-	MSPT            *float64  `json:"mspt,omitempty"`
-	OnlinePlayers   int       `json:"online_players"`
-	MaxPlayers      int       `json:"max_players"`
-	UsedMemoryBytes int64     `json:"used_memory_bytes,omitempty"`
-	MaxMemoryBytes  int64     `json:"max_memory_bytes,omitempty"`
+	MeasuredAt             time.Time `json:"measured_at"`
+	TPS                    *float64  `json:"tps"`
+	TPS5Minutes            *float64  `json:"tps_5m,omitempty"`
+	TPS15Minutes           *float64  `json:"tps_15m,omitempty"`
+	MSPT                   *float64  `json:"mspt,omitempty"`
+	OnlinePlayers          int       `json:"online_players"`
+	MaxPlayers             int       `json:"max_players"`
+	UsedMemoryBytes        int64     `json:"used_memory_bytes,omitempty"`
+	MaxMemoryBytes         int64     `json:"max_memory_bytes,omitempty"`
+	CPUPercent             *float64  `json:"cpu_percent,omitempty"`
+	SystemUsedMemoryBytes  int64     `json:"system_used_memory_bytes,omitempty"`
+	SystemTotalMemoryBytes int64     `json:"system_total_memory_bytes,omitempty"`
 }

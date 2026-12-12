@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	bridge "github.com/ShitBot-Team/ShitBotUltra/api/bridge/v1"
 	"github.com/ShitBot-Team/ShitBotUltra/sdk/adapter"
 	"github.com/ShitBot-Team/ShitBotUltra/sdk/update"
 )
@@ -31,15 +32,31 @@ type Options struct {
 }
 
 type NodeStatus struct {
-	ID             string    `json:"id"`
-	NetworkID      string    `json:"network_id"`
-	ServerID       string    `json:"server_id"`
-	Connected      bool      `json:"connected"`
-	BootID         string    `json:"boot_id,omitempty"`
-	Platform       string    `json:"platform,omitempty"`
-	Capabilities   []string  `json:"capabilities"`
-	AllowedActions []string  `json:"allowed_actions"`
-	Since          time.Time `json:"since,omitempty"`
+	ID             string                    `json:"id"`
+	NetworkID      string                    `json:"network_id"`
+	ServerID       string                    `json:"server_id"`
+	Connected      bool                      `json:"connected"`
+	BootID         string                    `json:"boot_id,omitempty"`
+	Platform       string                    `json:"platform,omitempty"`
+	Capabilities   []string                  `json:"capabilities"`
+	AllowedActions []string                  `json:"allowed_actions"`
+	Since          time.Time                 `json:"since,omitempty"`
+	Telemetry      *bridge.ServerPerformance `json:"telemetry,omitempty"`
+}
+
+type HostMetrics struct {
+	MeasuredAt     time.Time `json:"measured_at"`
+	UptimeSeconds  int64     `json:"uptime_seconds"`
+	OS             string    `json:"os"`
+	Arch           string    `json:"arch"`
+	NumCPU         int       `json:"num_cpu"`
+	CPUPercent     *float64  `json:"cpu_percent,omitempty"`
+	MemoryRSSBytes uint64    `json:"memory_rss_bytes,omitempty"`
+	HeapAllocBytes uint64    `json:"heap_alloc_bytes"`
+	HeapSysBytes   uint64    `json:"heap_sys_bytes"`
+	SysBytes       uint64    `json:"sys_bytes"`
+	Goroutines     int       `json:"goroutines"`
+	DatabaseDriver string    `json:"database_driver,omitempty"`
 }
 
 type Status struct {
@@ -53,6 +70,7 @@ type Status struct {
 	StartedAt             time.Time        `json:"started_at,omitempty"`
 	Nodes                 []NodeStatus     `json:"nodes"`
 	Adapters              []adapter.Status `json:"adapters"`
+	HostMetrics           *HostMetrics     `json:"host_metrics,omitempty"`
 	LastError             string           `json:"last_error,omitempty"`
 	WebUIEnabled          bool             `json:"webui_enabled"`
 	DefaultAdminToken     bool             `json:"default_admin_token"`

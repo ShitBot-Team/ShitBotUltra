@@ -53,8 +53,14 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		total.Unlisted += network.Counts.Unlisted
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
+	var hostMetrics any
+	if h.engine.Telemetry != nil {
+		hostMetrics = h.engine.Telemetry.Sample()
+	}
 	respond(w, http.StatusOK, map[string]any{
 		"generated_at": time.Now().UTC(), "counts": total, "networks": items,
+		"host_metrics": hostMetrics,
+		"node_statuses": nodes,
 		"nodes": len(nodes), "connected_nodes": connectedNodes,
 		"adapters": len(h.engine.Config.Connections), "enabled_adapters": len(adapters), "connected_adapters": connectedAdapters,
 		"routes": len(h.engine.Config.Routes), "commands": len(h.engine.Config.Commands),

@@ -51,6 +51,16 @@ func (e *Engine) HandleGame(ctx context.Context, node config.Node, envelope brid
 		return nil, e.Inventory.Save(ctx, node, snapshot)
 	case "chat.message":
 		return nil, e.handleChatEvent(ctx, node, envelope)
+	case "server.telemetry":
+		var perf bridge.ServerPerformance
+		if json.Unmarshal(envelope.Payload, &perf) != nil {
+			return nil, fault.New("INVALID_INPUT", "节点遥测数据格式无效")
+		}
+		if perf.OnlinePlayers < 0 || perf.MaxPlayers < 0 || perf.UsedMemoryBytes < 0 || perf.MaxMemoryBytes < 0 {
+			return nil, fault.New("INVALID_INPUT", "节点遥测指标无效")
+		}
+		e.Hub.UpdateTelemetry(node.ID, perf)
+		return nil, nil
 	case "server.ready":
 		claimed, err := storage.Claim(ctx, e.DB, "ready:"+node.ID, envelope.BootID)
 		if err != nil {

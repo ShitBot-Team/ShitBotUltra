@@ -32,15 +32,16 @@ type Handler interface {
 }
 
 type NodeStatus struct {
-	ID             string    `json:"id"`
-	NetworkID      string    `json:"network_id"`
-	ServerID       string    `json:"server_id"`
-	Connected      bool      `json:"connected"`
-	BootID         string    `json:"boot_id,omitempty"`
-	Platform       string    `json:"platform,omitempty"`
-	Capabilities   []string  `json:"capabilities"`
-	AllowedActions []string  `json:"allowed_actions"`
-	Since          time.Time `json:"since,omitempty"`
+	ID             string                    `json:"id"`
+	NetworkID      string                    `json:"network_id"`
+	ServerID       string                    `json:"server_id"`
+	Connected      bool                      `json:"connected"`
+	BootID         string                    `json:"boot_id,omitempty"`
+	Platform       string                    `json:"platform,omitempty"`
+	Capabilities   []string                  `json:"capabilities"`
+	AllowedActions []string                  `json:"allowed_actions"`
+	Since          time.Time                 `json:"since,omitempty"`
+	Telemetry      *bridge.ServerPerformance `json:"telemetry,omitempty"`
 }
 
 type Hub struct {
@@ -71,6 +72,8 @@ type session struct {
 	queue            chan bridge.Envelope
 	cursor           uint64
 	snapshotRequired bool
+	telemetry        *bridge.ServerPerformance
+	telemetryAt      time.Time
 }
 
 func New(ctx context.Context, db storage.Database, nodes []config.Node, tokens map[string]string, handler Handler) *Hub {
@@ -165,9 +168,10 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handler.GameDisconnected(cleanupCtx, node, hello.BootID)
 	}()
 	var workers sync.WaitGroup
-	workers.Add(2)
+	workers.Add(3)
 	go func() { defer workers.Done(); s.process() }()
 	go func() { defer workers.Done(); s.heartbeat() }()
+	go func() { defer workers.Done(); s.telemetryLoop() }()
 	s.read()
 	cancel()
 	_ = conn.CloseNow()
@@ -343,6 +347,52 @@ func (s *session) heartbeat() {
 	}
 }
 
+func (s *session) telemetryLoop() {
+	if !slices.Contains(s.node.Actions, "tps.read") || !slices.Contains(s.hello.Capabilities, "tps.read") {
+		return
+	}
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-ticker.C:
+			s.mu.Lock()
+			recent := time.Since(s.telemetryAt) < 10*time.Second
+			s.mu.Unlock()
+			if recent {
+				continue
+			}
+			ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+			_, _ = s.hub.Request(ctx, s.node.ID, "tps.read", struct{}{})
+			cancel()
+		}
+	}
+}
+
+func (s *session) setTelemetry(perf bridge.ServerPerformance) {
+	if perf.MeasuredAt.IsZero() {
+		perf.MeasuredAt = time.Now().UTC()
+	}
+	copyPerf := perf
+	s.mu.Lock()
+	s.telemetry = &copyPerf
+	s.telemetryAt = time.Now()
+	s.mu.Unlock()
+}
+
+func (h *Hub) UpdateTelemetry(nodeID string, perf bridge.ServerPerformance) bool {
+	h.mu.RLock()
+	s := h.clients[nodeID]
+	h.mu.RUnlock()
+	if s == nil {
+		return false
+	}
+	s.setTelemetry(perf)
+	return true
+}
+
 // Request never retries side effects after write, timeout or disconnect. A lost
 // response has an unknown outcome and must not be presented as a safe retry.
 func (h *Hub) Request(ctx context.Context, nodeID, capability string, payload any) (json.RawMessage, error) {
@@ -390,6 +440,12 @@ func (h *Hub) Request(ctx context.Context, nodeID, capability string, payload an
 		if response.Error != nil {
 			return nil, fault.New(response.Error.Code, response.Error.Message)
 		}
+		if capability == "tps.read" {
+			var perf bridge.ServerPerformance
+			if json.Unmarshal(response.Payload, &perf) == nil {
+				s.setTelemetry(perf)
+			}
+		}
 		return response.Payload, nil
 	case <-ctx.Done():
 		return nil, fault.New("RESULT_UNKNOWN", "游戏动作超时，执行结果未知")
@@ -410,6 +466,12 @@ func (h *Hub) Status() []NodeStatus {
 			status.Platform = s.hello.Platform
 			status.Capabilities = append([]string{}, s.hello.Capabilities...)
 			status.Since = s.since
+			s.mu.Lock()
+			if s.telemetry != nil {
+				copied := *s.telemetry
+				status.Telemetry = &copied
+			}
+			s.mu.Unlock()
 		}
 		result = append(result, status)
 	}

@@ -29,6 +29,7 @@ import (
 	"github.com/ShitBot-Team/ShitBotUltra/internal/rendering"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/storage"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/task"
+	"github.com/ShitBot-Team/ShitBotUltra/internal/telemetry"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/updating"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/webui"
 	"github.com/ShitBot-Team/ShitBotUltra/sdk/adapter"
@@ -50,7 +51,8 @@ type Engine struct {
 	Tasks       *task.Service
 	Events      *events.Bus
 	Hub         *minecraft.Hub
-	Adapters     map[string]adapter.Adapter
+	Telemetry   *telemetry.Sampler
+	Adapters    map[string]adapter.Adapter
 	AdminToken   string
 	Dir          string
 	adminTokenMu sync.RWMutex
@@ -70,7 +72,7 @@ type Engine struct {
 
 func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, db storage.Database, logger *slog.Logger, factories map[string]adapter.Factory) (*Engine, error) {
 	ctx, cancel := context.WithCancel(ctx)
-	e := &Engine{Config: cfg, ConfigStore: cs, DB: db, Dir: dir, logger: logger, ctx: ctx, cancel: cancel, Events: events.New(), Adapters: map[string]adapter.Adapter{}, commands: command.New(), router: forwarding.New(cfg.Routes)}
+	e := &Engine{Config: cfg, ConfigStore: cs, DB: db, Dir: dir, logger: logger, ctx: ctx, cancel: cancel, Events: events.New(), Telemetry: telemetry.New(time.Now().UTC(), string(db.Dialect())), Adapters: map[string]adapter.Adapter{}, commands: command.New(), router: forwarding.New(cfg.Routes)}
 	e.WebUI = webui.New(cfg.WebUI)
 	success := false
 	defer func() {

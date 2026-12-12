@@ -275,7 +275,24 @@ func (r *Runtime) Status() Status {
 		status.PublicListener = !config.IsLoopbackListen(engine.Config.HTTP.Listen)
 		status.Adapters = engine.AdapterStatus()
 		for _, node := range engine.Hub.Status() {
-			status.Nodes = append(status.Nodes, NodeStatus{ID: node.ID, NetworkID: node.NetworkID, ServerID: node.ServerID, Connected: node.Connected, BootID: node.BootID, Platform: node.Platform, Capabilities: node.Capabilities, AllowedActions: node.AllowedActions, Since: node.Since})
+			status.Nodes = append(status.Nodes, NodeStatus{ID: node.ID, NetworkID: node.NetworkID, ServerID: node.ServerID, Connected: node.Connected, BootID: node.BootID, Platform: node.Platform, Capabilities: node.Capabilities, AllowedActions: node.AllowedActions, Since: node.Since, Telemetry: node.Telemetry})
+		}
+		if engine.Telemetry != nil {
+			hm := engine.Telemetry.Sample()
+			status.HostMetrics = &HostMetrics{
+				MeasuredAt:     hm.MeasuredAt,
+				UptimeSeconds:  hm.UptimeSeconds,
+				OS:             hm.OS,
+				Arch:           hm.Arch,
+				NumCPU:         hm.NumCPU,
+				CPUPercent:     hm.CPUPercent,
+				MemoryRSSBytes: hm.MemoryRSSBytes,
+				HeapAllocBytes: hm.HeapAllocBytes,
+				HeapSysBytes:   hm.HeapSysBytes,
+				SysBytes:       hm.SysBytes,
+				Goroutines:     hm.Goroutines,
+				DatabaseDriver: hm.DatabaseDriver,
+			}
 		}
 	}
 	return status
