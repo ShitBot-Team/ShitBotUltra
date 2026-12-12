@@ -44,21 +44,35 @@ func (h *Handler) networks(w http.ResponseWriter, r *http.Request) {
 		ServerID string `json:"server_id"`
 	}
 	type network struct {
-		ID           string   `json:"id"`
-		IdentityMode string   `json:"identity_mode"`
-		Nodes        []node   `json:"nodes"`
-		Routes       []string `json:"routes"`
+		ID               string   `json:"id"`
+		Name             string   `json:"name"`
+		IdentityMode     string   `json:"identity_mode"`
+		WhitelistEnabled bool     `json:"whitelist_enabled"`
+		Nodes            []node   `json:"nodes"`
+		Routes           []string `json:"routes"`
 	}
-	items := []network{}
-	for _, n := range h.engine.Config.Nodes {
-		i := slices.IndexFunc(items, func(v network) bool { return v.ID == n.NetworkID })
-		if i < 0 {
-			items = append(items, network{ID: n.NetworkID, IdentityMode: n.IdentityMode, Nodes: []node{}, Routes: []string{}})
-			i = len(items) - 1
+	groups := h.engine.Config.EffectiveGroups()
+	items := make([]network, 0, len(groups))
+	for _, g := range groups {
+		item := network{
+			ID:               g.ID,
+			Name:             g.Name,
+			IdentityMode:     g.IdentityMode,
+			WhitelistEnabled: g.WhitelistEnabled,
+			Nodes:            []node{},
+			Routes:           []string{},
 		}
-		items[i].Nodes = append(items[i].Nodes, node{ID: n.ID, ServerID: n.ServerID})
+		for _, nid := range g.NodeIDs {
+			if n, ok := h.engine.Config.Node(nid); ok {
+				item.Nodes = append(item.Nodes, node{ID: n.ID, ServerID: n.ServerID})
+			}
+		}
+		items = append(items, item)
 	}
 	for _, route := range h.engine.Config.Routes {
+		if len(route.NodeIDs) == 0 {
+			continue
+		}
 		n, _ := h.engine.Config.Node(route.NodeIDs[0])
 		for i := range items {
 			if items[i].ID == n.NetworkID {

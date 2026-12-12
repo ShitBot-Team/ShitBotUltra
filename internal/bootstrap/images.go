@@ -30,14 +30,7 @@ func (e *Engine) registerDataProviders() error {
 			if json.Unmarshal(raw, &request) != nil {
 				return nil, fault.New("INVALID_INPUT", "图片数据请求无效")
 			}
-			found := false
-			for _, node := range e.Config.Nodes {
-				if node.NetworkID == request.NetworkID {
-					found = true
-					break
-				}
-			}
-			if !found {
+			if _, ok := e.Config.Group(request.NetworkID); !ok {
 				return nil, fault.New("INVALID_INPUT", "未知游戏网络")
 			}
 			var value any

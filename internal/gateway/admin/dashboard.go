@@ -25,11 +25,8 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
 	nodes := h.engine.Hub.Status()
 	adapters := h.engine.AdapterStatus()
 	networks := map[string]*networkSummary{}
-	for _, node := range h.engine.Config.Nodes {
-		if networks[node.NetworkID] == nil {
-			networks[node.NetworkID] = &networkSummary{ID: node.NetworkID, IdentityMode: node.IdentityMode, Counts: counts[node.NetworkID]}
-		}
-		networks[node.NetworkID].Nodes++
+	for _, g := range h.engine.Config.EffectiveGroups() {
+		networks[g.ID] = &networkSummary{ID: g.ID, IdentityMode: g.IdentityMode, Counts: counts[g.ID], Nodes: len(g.NodeIDs)}
 	}
 	connectedNodes, connectedAdapters := 0, 0
 	for _, node := range nodes {

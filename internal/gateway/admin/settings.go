@@ -51,6 +51,7 @@ func normalizedSettings(cfg config.Config) config.Config {
 		}
 	}
 	cfg.Nodes = append([]config.Node{}, cfg.Nodes...)
+	cfg.ServerGroups = append([]config.ServerGroup{}, cfg.ServerGroups...)
 	for i := range cfg.Nodes {
 		cfg.Nodes[i].Actions = append([]string{}, cfg.Nodes[i].Actions...)
 	}

@@ -229,16 +229,54 @@ func (e *Engine) handleBot(ctx context.Context, event adapter.Event) {
 		e.Plugins.Emit(sdkextension.Event{Type: "message", NetworkID: node.NetworkID, RouteID: route.ID, Data: data})
 	}
 	text := strings.TrimSpace(event.Message.PlainText())
+	if cmdRoute, stripped, ok := matchCommandRoute(routes, text); ok {
+		e.botCommand(ctx, event, cmdRoute, stripped)
+		return
+	}
 	if strings.HasPrefix(text, "/") {
-		for _, route := range routes {
-			if route.Commands {
-				e.botCommand(ctx, event, route, text)
-				return
-			}
-		}
 		return
 	}
 	e.broadcastBotChat(ctx, event, routes)
+}
+
+func matchCommandRoute(routes []config.Route, text string) (config.Route, string, bool) {
+	// Check explicit non-empty command prefixes (longest match first) before generic '/'.
+	bestLen := -1
+	var bestRoute config.Route
+	bestCmd := ""
+	for _, route := range routes {
+		if !route.Commands {
+			continue
+		}
+		prefix := strings.TrimSpace(route.CommandPrefix)
+		if prefix == "" {
+			continue
+		}
+		if strings.HasPrefix(text, prefix) {
+			rest := strings.TrimSpace(strings.TrimPrefix(text, prefix))
+			if rest != "" && (len(text) == len(prefix) || text[len(prefix)] == ' ' || strings.HasPrefix(rest, "/")) {
+				if !strings.HasPrefix(rest, "/") {
+					rest = "/" + rest
+				}
+				if len(prefix) > bestLen {
+					bestLen = len(prefix)
+					bestRoute = route
+					bestCmd = rest
+				}
+			}
+		}
+	}
+	if bestLen >= 0 {
+		return bestRoute, bestCmd, true
+	}
+	if strings.HasPrefix(text, "/") {
+		for _, route := range routes {
+			if route.Commands && strings.TrimSpace(route.CommandPrefix) == "" {
+				return route, text, true
+			}
+		}
+	}
+	return config.Route{}, "", false
 }
 
 func (e *Engine) broadcastBotChat(ctx context.Context, event adapter.Event, routes []config.Route) {
@@ -348,6 +386,9 @@ func (e *Engine) executeCustomCommand(ctx context.Context, event adapter.Event, 
 		if c.Name != args[0] || !slices.Contains(route.NodeIDs, c.NodeID) {
 			continue
 		}
+		if len(c.RouteIDs) > 0 && !slices.Contains(c.RouteIDs, route.ID) {
+			continue
+		}
 		playerName := ""
 		if c.RequireBinding {
 			records, err := e.Bindings.List(ctx, network, &event.Sender.Identity, 2, 0)
@@ -378,7 +419,7 @@ func (e *Engine) executeCustomCommand(ctx context.Context, event adapter.Event, 
 
 func (e *Engine) AfterUnbind(ctx context.Context, record binding.Record) {
 	e.Events.Publish("bindings.changed", map[string]string{"network_id": record.NetworkID})
-	if !e.Config.Binding.KickOnUnbind {
+	if !e.Config.BindingFor(record.NetworkID).KickOnUnbind {
 		return
 	}
 	for _, node := range e.Config.Nodes {

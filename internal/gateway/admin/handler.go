@@ -176,10 +176,8 @@ func decode(w http.ResponseWriter, r *http.Request, value any) bool {
 }
 
 func (h *Handler) network(id string) (string, error) {
-	for _, node := range h.engine.Config.Nodes {
-		if node.NetworkID == id {
-			return node.IdentityMode, nil
-		}
+	if grp, ok := h.engine.Config.Group(id); ok {
+		return grp.IdentityMode, nil
 	}
 	return "", fault.New("INVALID_INPUT", "未知目标网络")
 }

@@ -100,7 +100,10 @@ func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, d
 		tokens[node.ID] = token
 		networks[node.NetworkID] = node.IdentityMode
 	}
-	e.Bindings = binding.New(db, cfg.Binding)
+	for _, group := range cfg.EffectiveGroups() {
+		networks[group.ID] = group.IdentityMode
+	}
+	e.Bindings = binding.NewWithResolver(db, cfg.Binding, cfg.ResolveBindingPolicy)
 	e.Players = player.New(db)
 	e.Inventory = inventory.New(db, cfg.InventoryRetentionDays)
 	e.Imports = shitbot.New(db, dir, cfg.Binding.MaxPlayersPerIdentity, networks)
