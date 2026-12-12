@@ -2,11 +2,28 @@
 # 不覆盖已存在的 secrets/admin.token。这里不建议在公网环境直接使用示例中的未更换口令。
 config_version: 1
 webui: true
+database:
+  driver: sqlite                       # sqlite | mysql | postgres
+#  dsn: file:database.dsn              # 使用 mysql / postgres 时建议保存为 secrets/ 凭据或 env:SBU_DB_DSN
+#  max_open_conns: 16
+#  max_idle_conns: 4
 http:
   listen: 127.0.0.1:17880
   admin_token: file:admin.token
   allowed_hosts: []
   allow_insecure_remote: false
+server_groups:
+  - id: main
+    name: 主生存服群组
+    identity_mode: offline
+#    whitelist_enabled: true           # 可选：按群组独立覆写白名单检查与绑定策略
+#    binding:
+#      enabled: true
+#      code_ttl_seconds: 300
+#      max_attempts: 5
+#      attempt_window_seconds: 600
+#      max_players_per_identity: 3
+#      kick_on_unbind: true
 binding:
   enabled: true
   code_ttl_seconds: 300

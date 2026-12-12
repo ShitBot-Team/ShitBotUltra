@@ -2,7 +2,7 @@
 
 - **Repository**: `ShitBot-Team/ShitBotUltra`
 - **Component**: `shitbotteam.ultra.core` (`github.com/ShitBot-Team/ShitBotUltra`), `shitbotteam.ultra.webui`
-- **Stack**: Go 1.24+, pure-Go SQLite (`modernc.org/sqlite`), embedded Vue 3 + TypeScript + Tailwind CSS v4 bundle (Vite)
+- **Stack**: Go 1.25+, pure-Go SQLite (`modernc.org/sqlite`) + MySQL (`go-sql-driver/mysql`) + PostgreSQL (`pgx/v5`), embedded Vue 3 + TypeScript + Tailwind CSS v4 bundle (Vite)
 - **License**: `AGPL-3.0-only` (`ShitBot-Team and contributors`)
 
 > **Precedence**: Explicit user instructions override file rules. `AGENTS.md` is the single agent instruction file in every repository; do not recreate `agent.md`.
@@ -26,7 +26,8 @@
 - `internal/adapter/{registry,onebotv11,qqofficial,discord}/` — Scoped bot platform adapters
 - `internal/{binding,command,forwarding,inventory,player,task}/` — Domain services
 - `internal/bootstrap/{engine,routing,images,plugins,tasks}.go` — Runtime wiring, bridge/bot routing, command & plugin dispatch
-- `internal/{config,events,fault,instance,packagefs,securefs,storage/sqlite,updating}/` — YAML store, SSE bus, instance locking, ZIP verification, SQLite migrations, update handoff
+- `internal/{config,events,fault,instance,packagefs,securefs,telemetry,updating}/` — YAML store, SSE bus, instance locking, ZIP verification, host resource telemetry, update handoff
+- `internal/storage/{sqlite,mysql,postgres,driver}/` — Dialect-portable SQL layer, schema migrations (v4), and pure-Go drivers
 - `internal/gateway/admin/` — Admin HTTP/SSE handlers (`rendering.go` + `rendering_browser.go`, etc.)
 - `internal/gateway/minecraft/` — WebSocket MC Bridge v1 hub
 - `internal/importer/shitbot/{importer,jobs,easybot}.go` — ShitBot schema 7 & EasyBot SQLite importer

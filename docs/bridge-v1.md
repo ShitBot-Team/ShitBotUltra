@@ -25,12 +25,13 @@ Minecraft 服务端（Paper、Folia、Velocity、Bungee 等）通过 `/bridge/v1
 | 游戏 → Core（Event） | `player.joined` / `player.left` | 仅限权威节点上报单名玩家进退服事件 |
 | 游戏 → Core（Event） | `inventory.snapshot` | 玩家当前背包 JSON 数据（`format_version: 1`，单条最大 2 MiB） |
 | 游戏 → Core（Event） | `chat.message` | 服内聊天转发（UTF-8 上限 16000 字节；含 `origin_id` 的回声消息不二次转发） |
+| 游戏 → Core（Event） | `server.telemetry` | 可选节点遥测主动上报事件（Payload 同 `ServerPerformance`：含 `tps`、`mspt`、`online_players`、`max_players`、JVM 内存及可选 `cpu_percent` / `system_used_memory_bytes` / `system_total_memory_bytes`） |
 | 游戏 → Core（Event） | `server.ready` | 服务端就绪通知（同一 `boot_id` 至多发送一次通知） |
 | Core → 游戏（Request） | `chat.send` | 向游戏端广播群消息，务必回填或忽略自带 `origin_id` 防止群服死循环 |
 | Core → 游戏（Request） | `player.kick` | 解绑或管理员动作触发踢出玩家 |
 | Core → 游戏（Request） | `command.execute` | 执行配置的控制台指令 |
 | Core → 游戏（Request） | `inventory.read` | 按需采集指定玩家的即时背包快照 |
-| Core → 游戏（Request） | `tps.read` | 查询服务器真实 `tps` / `mspt` / 内存统计（代理端无法测量时 `tps` 置 `null`） |
+| Core → 游戏（Request） | `tps.read` | 查询服务器真实 `tps` / `mspt` / 内存与可选 `cpu_percent` 统计（代理端无法测量时 `tps` 置 `null`）；Core 亦会每 15 秒周期性采样已授权 `tps.read` 的在线节点 |
 | Core → 游戏（Request） | `permission.check` / `placeholder.resolve` | 透传受权平台指令的参数与结果（需游戏端插件自行实现对接） |
 
 ---
