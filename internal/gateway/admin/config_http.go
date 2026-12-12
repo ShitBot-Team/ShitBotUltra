@@ -91,8 +91,12 @@ func (h *Handler) createSecret(w http.ResponseWriter, r *http.Request) {
 	if value == "" {
 		value = securefs.ID() + securefs.ID()
 	}
-	if len(value) < 32 || len(value) > 4096 || strings.ContainsAny(value, "\r\n\x00") {
-		writeError(w, fault.New("INVALID_INPUT", "凭据长度须为 32 至 4096 字符"))
+	minLen := 32
+	if strings.HasSuffix(body.Name, ".dsn") {
+		minLen = 8
+	}
+	if len(value) < minLen || len(value) > 4096 || strings.ContainsAny(value, "\r\n\x00") {
+		writeError(w, fault.New("INVALID_INPUT", "凭据长度须为 "+strconv.Itoa(minLen)+" 至 4096 字符"))
 		return
 	}
 	path := filepath.Join(h.engine.Dir, "secrets", body.Name)

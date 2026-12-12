@@ -22,13 +22,27 @@ export interface Conversation extends Identity { kind: 'private' | 'group' | 'ch
 export interface ObservedConversation { connection_id: string; conversation: Conversation; last_seen_at: string }
 export interface QQOfficialOptions { sandbox?: boolean; intents?: number; shard?: [number, number] }
 export interface DiscordOptions { intents?: number; shard?: [number, number] }
+export interface DatabaseConfig {
+  driver: 'sqlite' | 'mysql' | 'postgres' | string;
+  dsn: string;
+  max_open_conns?: number;
+  max_idle_conns?: number;
+}
+export interface ServerGroupConfig {
+  id: string;
+  name?: string;
+  identity_mode?: Player['identity_mode'] | '';
+  whitelist_enabled?: boolean;
+  binding?: BindingConfig;
+  notes?: string;
+}
 export interface MessageRouteConfig {
   id: string; connection_id: string; conversation: Conversation; node_ids: string[];
-  to_game: boolean; to_bot: boolean; commands: boolean; notifications: boolean;
+  to_game: boolean; to_bot: boolean; commands: boolean; command_prefix?: string; notifications: boolean;
   unbind_on_leave: boolean; bot_prefix: string; game_prefix: string;
 }
 export interface CommandConfig {
-  name: string; node_id: string; template: string; arguments: string[]; roles: string[];
+  name: string; group_id?: string; node_id: string; route_ids?: string[]; template: string; arguments: string[]; roles: string[];
   require_binding: boolean; cooldown_seconds: number;
 }
 export interface TaskSchedule { kind: 'interval' | 'daily'; every_seconds?: number; at?: string; timezone?: string }
@@ -43,6 +57,7 @@ export interface RenderingConfig {
   online_template: string; profile_template: string; inventory_template: string; performance_template: string;
 }
 export interface ConfigurationSections {
+  database?: DatabaseConfig; server_groups?: ServerGroupConfig[] | null;
   connections: BotConnectionConfig[] | null; nodes: GameNodeConfig[] | null;
   routes: MessageRouteConfig[] | null; commands: CommandConfig[] | null;
   tasks: TaskConfig[]; binding: BindingConfig; rendering: RenderingConfig;
@@ -53,17 +68,48 @@ export interface Configuration extends ConfigurationSections {
 }
 export interface SettingsDocument { revision: string; config: Configuration; restart_required: boolean }
 export interface ConfigSectionPatch {
+  database?: DatabaseConfig; server_groups?: ServerGroupConfig[];
   connections?: BotConnectionConfig[]; nodes?: GameNodeConfig[]; routes?: MessageRouteConfig[]; commands?: CommandConfig[];
   tasks?: TaskConfig[]; binding?: Partial<BindingConfig>; rendering?: Partial<RenderingConfig>;
+}
+export interface ServerPerformanceMetrics {
+  measured_at: string;
+  tps?: number | null;
+  tps_5m?: number;
+  tps_15m?: number;
+  mspt?: number;
+  online_players: number;
+  max_players: number;
+  used_memory_bytes?: number;
+  max_memory_bytes?: number;
+  cpu_percent?: number;
+  system_used_memory_bytes?: number;
+  system_total_memory_bytes?: number;
+}
+export interface HostMetrics {
+  measured_at: string;
+  uptime_seconds: number;
+  os: string;
+  arch: string;
+  num_cpu: number;
+  cpu_percent?: number;
+  memory_rss_bytes?: number;
+  heap_alloc_bytes: number;
+  heap_sys_bytes: number;
+  sys_bytes: number;
+  goroutines: number;
+  database_driver?: string;
 }
 export interface NodeConnection {
   id: string; network_id: string; server_id: string; connected: boolean; boot_id?: string; platform?: string;
   capabilities: string[]; allowed_actions: NodeAction[]; since?: string;
+  telemetry?: ServerPerformanceMetrics;
 }
 export interface PlayerCounts { players: number; online: number; bound: number; whitelist_only: number; unlisted: number }
 export interface NetworkSummary { id: string; identity_mode: Player['identity_mode']; nodes: number; connected: number; counts: PlayerCounts }
 export interface Dashboard {
   generated_at: string; counts: PlayerCounts; networks: NetworkSummary[];
+  host_metrics?: HostMetrics; node_statuses?: NodeConnection[];
   nodes: number; connected_nodes: number; adapters: number; enabled_adapters: number; connected_adapters: number;
   routes: number; commands: number;
 }

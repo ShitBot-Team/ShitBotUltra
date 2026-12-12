@@ -19,7 +19,7 @@ func resolveDSN(dir string, db config.Database) (storage.Dialect, string, error)
 	}
 	dsn := db.DSN
 	if dsn != "" && config.IsSecretRef(dsn) {
-		resolved, err := config.Secret(dir, dsn)
+		resolved, err := config.DatabaseSecret(dir, dsn)
 		if err != nil {
 			return "", "", fmt.Errorf("database dsn secret: %w", err)
 		}

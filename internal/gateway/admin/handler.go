@@ -63,6 +63,7 @@ func New(engine *bootstrap.Engine, status func() any, listenAddress string) *Han
 	h.registerWebUI()
 	h.registerSettings()
 	h.registerTasks()
+	h.registerGroups()
 	return h
 }
 

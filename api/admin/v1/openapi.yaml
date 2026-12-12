@@ -10,6 +10,110 @@ servers:
 security:
 - bearerAuth: []
 paths:
+  /groups:
+    get:
+      operationId: listServerGroups
+      description: Returns declared server groups merged with implicit node networks, including per-group binding policy, node status/telemetry, routes, commands, counts and blacklist size.
+      responses:
+        '200':
+          description: Server group summaries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ServerGroupDetail'
+        default:
+          $ref: '#/components/responses/Error'
+  /groups/{id}:
+    parameters:
+    - $ref: '#/components/parameters/ID'
+    get:
+      operationId: getServerGroup
+      responses:
+        '200':
+          description: Server group detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerGroupDetail'
+        default:
+          $ref: '#/components/responses/Error'
+  /groups/{id}/blacklist:
+    parameters:
+    - $ref: '#/components/parameters/ID'
+    get:
+      operationId: listGroupBlacklist
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Blacklist entries scoped to this group
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: addGroupBlacklist
+      responses:
+        '201':
+          description: Created or updated blacklist entry
+        default:
+          $ref: '#/components/responses/Error'
+  /groups/{id}/blacklist/{name}:
+    parameters:
+    - $ref: '#/components/parameters/ID'
+    - name: name
+      in: path
+      required: true
+      schema:
+        type: string
+    delete:
+      operationId: removeGroupBlacklist
+      responses:
+        '200':
+          description: Removed
+        default:
+          $ref: '#/components/responses/Error'
+  /groups/{id}/commands/simulate:
+    parameters:
+    - $ref: '#/components/parameters/ID'
+    post:
+      operationId: simulateGroupCommand
+      responses:
+        '200':
+          description: Command dry-run simulation result
+        default:
+          $ref: '#/components/responses/Error'
+  /groups/{id}/commands/diagnose:
+    parameters:
+    - $ref: '#/components/parameters/ID'
+    get:
+      operationId: diagnoseGroupCommands
+      responses:
+        '200':
+          description: Diagnostics for custom commands in this group
+        default:
+          $ref: '#/components/responses/Error'
+  /database:
+    get:
+      operationId: getDatabaseStatus
+      responses:
+        '200':
+          description: Active storage dialect, latency and pool limits
+        default:
+          $ref: '#/components/responses/Error'
+  /database/test:
+    post:
+      operationId: testDatabaseConnection
+      responses:
+        '200':
+          description: Connection check passed
+        default:
+          $ref: '#/components/responses/Error'
   /conversations:
     get:
       operationId: listObservedConversations
@@ -2741,6 +2845,8 @@ components:
           type: boolean
         commands:
           type: boolean
+        command_prefix:
+          type: string
         notifications:
           type: boolean
         unbind_on_leave:
@@ -2756,9 +2862,17 @@ components:
         name:
           type: string
           pattern: ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$
+        group_id:
+          type: string
+          pattern: ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$
         node_id:
           type: string
           pattern: ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$
+        route_ids:
+          type: array
+          items:
+            type: string
+            pattern: ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$
         template:
           type: string
         arguments:
@@ -2946,10 +3060,66 @@ components:
           $ref: '#/components/schemas/TaskSchedule'
         action:
           $ref: '#/components/schemas/TaskAction'
+    DatabaseConfig:
+      type: object
+      additionalProperties: false
+      properties:
+        driver:
+          enum: [sqlite, mysql, postgres]
+        dsn:
+          type: string
+        max_open_conns:
+          type: integer
+          minimum: 0
+          maximum: 256
+        max_idle_conns:
+          type: integer
+          minimum: 0
+          maximum: 256
+    ServerGroupConfig:
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id:
+          type: string
+          pattern: ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$
+        name:
+          type: string
+        identity_mode:
+          enum: [online, forwarded, offline, '']
+        whitelist_enabled:
+          type: boolean
+        binding:
+          $ref: '#/components/schemas/BindingConfig'
+        notes:
+          type: string
+    ServerGroupDetail:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        identity_mode:
+          type: string
+        whitelist_enabled:
+          type: boolean
+        binding:
+          $ref: '#/components/schemas/BindingConfig'
+        blacklist_count:
+          type: integer
     ConfigSectionPatch:
       type: object
       additionalProperties: false
       properties:
+        database:
+          $ref: '#/components/schemas/DatabaseConfig'
+        server_groups:
+          type: array
+          maxItems: 128
+          items:
+            $ref: '#/components/schemas/ServerGroupConfig'
         connections:
           type: array
           items:
@@ -2996,8 +3166,14 @@ components:
       - inventory_retention_days
       - http
       properties:
+        database:
+          $ref: '#/components/schemas/DatabaseConfig'
+        server_groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServerGroupConfig'
         connections:
-          type:
+          type: array
           - array
           - 'null'
           items:

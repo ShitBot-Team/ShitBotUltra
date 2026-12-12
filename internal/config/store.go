@@ -131,6 +131,17 @@ func Secret(dir, ref string) (string, error) {
 	return value, nil
 }
 
+func DatabaseSecret(dir, ref string) (string, error) {
+	value, err := readSecretValue(dir, ref)
+	if err != nil {
+		return "", err
+	}
+	if len(value) == 0 || len(value) > 4096 || strings.ContainsAny(value, "\r\n\x00") {
+		return "", fmt.Errorf("database secret %s must contain 1 to 4096 characters", ref)
+	}
+	return value, nil
+}
+
 func ValidateAdminTokenValue(value string) (string, error) {
 	trimmed := strings.TrimSpace(value)
 	if strings.ContainsAny(trimmed, "\r\n\x00") {
