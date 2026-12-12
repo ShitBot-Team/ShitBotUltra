@@ -34,7 +34,7 @@ func SectionText(text string, sections map[string]json.RawMessage) (string, erro
 		name  string
 		value any
 	}{
-		{"connections", new([]Connection)}, {"nodes", new([]Node)},
+		{"connections", new([]Connection)}, {"server_groups", new([]ServerGroup)}, {"nodes", new([]Node)},
 		{"routes", new([]Route)}, {"commands", new([]Command)},
 		{"tasks", new([]Task)},
 		{"database", &cfg.Database},

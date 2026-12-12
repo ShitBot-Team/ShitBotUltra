@@ -23,18 +23,40 @@ const Version = 1
 const MaxBytes = 2 << 20
 
 type Config struct {
-	Version                int          `yaml:"config_version" json:"config_version"`
-	HTTP                   HTTP         `yaml:"http" json:"http"`
-	Database               Database     `yaml:"database,omitempty" json:"database,omitempty"`
-	Binding                Binding      `yaml:"binding" json:"binding"`
-	Connections            []Connection `yaml:"connections" json:"connections"`
-	Nodes                  []Node       `yaml:"nodes" json:"nodes"`
-	Routes                 []Route      `yaml:"routes" json:"routes"`
-	Commands               []Command    `yaml:"commands" json:"commands"`
-	Tasks                  []Task       `yaml:"tasks" json:"tasks"`
-	InventoryRetentionDays int          `yaml:"inventory_retention_days" json:"inventory_retention_days"`
-	Rendering              Rendering    `yaml:"rendering" json:"rendering"`
-	WebUI                  bool         `yaml:"webui" json:"webui"`
+	Version                int           `yaml:"config_version" json:"config_version"`
+	HTTP                   HTTP          `yaml:"http" json:"http"`
+	Database               Database      `yaml:"database,omitempty" json:"database,omitempty"`
+	ServerGroups           []ServerGroup `yaml:"server_groups,omitempty" json:"server_groups,omitempty"`
+	Binding                Binding       `yaml:"binding" json:"binding"`
+	Connections            []Connection  `yaml:"connections" json:"connections"`
+	Nodes                  []Node        `yaml:"nodes" json:"nodes"`
+	Routes                 []Route       `yaml:"routes" json:"routes"`
+	Commands               []Command     `yaml:"commands" json:"commands"`
+	Tasks                  []Task        `yaml:"tasks" json:"tasks"`
+	InventoryRetentionDays int           `yaml:"inventory_retention_days" json:"inventory_retention_days"`
+	Rendering              Rendering     `yaml:"rendering" json:"rendering"`
+	WebUI                  bool          `yaml:"webui" json:"webui"`
+}
+
+// ServerGroup defines a logical cluster/network of game servers that share one
+// player identity space, whitelist/blacklist, and independent binding policy.
+type ServerGroup struct {
+	ID               string   `yaml:"id" json:"id"`
+	Name             string   `yaml:"name,omitempty" json:"name,omitempty"`
+	IdentityMode     string   `yaml:"identity_mode,omitempty" json:"identity_mode,omitempty"`
+	WhitelistEnabled *bool    `yaml:"whitelist_enabled,omitempty" json:"whitelist_enabled,omitempty"`
+	Binding          *Binding `yaml:"binding,omitempty" json:"binding,omitempty"`
+	Notes            string   `yaml:"notes,omitempty" json:"notes,omitempty"`
+}
+
+type EffectiveGroup struct {
+	ID               string   `json:"id"`
+	Name             string   `json:"name"`
+	IdentityMode     string   `json:"identity_mode"`
+	WhitelistEnabled bool     `json:"whitelist_enabled"`
+	Binding          Binding  `json:"binding"`
+	NodeIDs          []string `json:"node_ids"`
+	Notes            string   `json:"notes,omitempty"`
 }
 
 type Database struct {
@@ -106,6 +128,7 @@ type Route struct {
 	ToGame        bool                 `yaml:"to_game" json:"to_game"`
 	ToBot         bool                 `yaml:"to_bot" json:"to_bot"`
 	Commands      bool                 `yaml:"commands" json:"commands"`
+	CommandPrefix string               `yaml:"command_prefix,omitempty" json:"command_prefix,omitempty"`
 	Notifications bool                 `yaml:"notifications" json:"notifications"`
 	UnbindOnLeave bool                 `yaml:"unbind_on_leave" json:"unbind_on_leave"`
 	BotPrefix     string               `yaml:"bot_prefix" json:"bot_prefix"`
@@ -114,7 +137,9 @@ type Route struct {
 
 type Command struct {
 	Name            string   `yaml:"name" json:"name"`
+	GroupID         string   `yaml:"group_id,omitempty" json:"group_id,omitempty"`
 	NodeID          string   `yaml:"node_id" json:"node_id"`
+	RouteIDs        []string `yaml:"route_ids,omitempty" json:"route_ids,omitempty"`
 	Template        string   `yaml:"template" json:"template"`
 	Arguments       []string `yaml:"arguments" json:"arguments"`
 	Roles           []string `yaml:"roles" json:"roles"`
@@ -132,7 +157,7 @@ func Defaults() Config {
 			AttemptWindowSeconds: 600, MaxPlayersPerIdentity: 3, KickOnUnbind: true},
 		InventoryRetentionDays: 30,
 		Rendering:              Rendering{Concurrency: 2, QueueSize: 8, TimeoutSeconds: 30, OnlineTemplate: "baizhou.online", ProfileTemplate: "baizhou.profile", InventoryTemplate: "ultra.inventory", PerformanceTemplate: "baizhou.performance"},
-		Connections:            []Connection{}, Nodes: []Node{}, Routes: []Route{}, Commands: []Command{}, Tasks: []Task{},
+		Connections:            []Connection{}, ServerGroups: []ServerGroup{}, Nodes: []Node{}, Routes: []Route{}, Commands: []Command{}, Tasks: []Task{},
 	}
 }
 
@@ -230,8 +255,30 @@ func (c Config) Validate() error {
 			return errors.New("invalid built-in image template ID")
 		}
 	}
-	if len(c.Nodes) > 256 || len(c.Connections) > 64 || len(c.Routes) > 1024 || len(c.Commands) > 256 {
-		return errors.New("too many configured connections, nodes, routes or commands")
+	if len(c.ServerGroups) > 128 || len(c.Nodes) > 256 || len(c.Connections) > 64 || len(c.Routes) > 1024 || len(c.Commands) > 512 {
+		return errors.New("too many configured groups, connections, nodes, routes or commands")
+	}
+	declaredGroups := map[string]ServerGroup{}
+	for _, g := range c.ServerGroups {
+		if !localID.MatchString(g.ID) {
+			return fmt.Errorf("invalid server group ID %q", g.ID)
+		}
+		if _, exists := declaredGroups[g.ID]; exists {
+			return fmt.Errorf("duplicate server group %s", g.ID)
+		}
+		if g.IdentityMode != "" && g.IdentityMode != "online" && g.IdentityMode != "forwarded" && g.IdentityMode != "offline" {
+			return fmt.Errorf("invalid identity mode for group %s", g.ID)
+		}
+		if g.Binding != nil {
+			gb := *g.Binding
+			if gb.CodeTTLSeconds < 30 || gb.CodeTTLSeconds > 3600 || gb.AttemptWindowSeconds < 30 || gb.AttemptWindowSeconds > 86400 || gb.MaxAttempts < 1 || gb.MaxAttempts > 100 || gb.MaxPlayersPerIdentity < 1 || gb.MaxPlayersPerIdentity > 100 {
+				return fmt.Errorf("binding limits for group %s are out of range", g.ID)
+			}
+		}
+		if len(g.Notes) > 512 || strings.ContainsAny(g.Notes, "\r\n\x00") {
+			return fmt.Errorf("invalid notes for group %s", g.ID)
+		}
+		declaredGroups[g.ID] = g
 	}
 	connections := map[string]Connection{}
 	for _, conn := range c.Connections {
@@ -293,6 +340,15 @@ func (c Config) Validate() error {
 		if n.IdentityMode != "online" && n.IdentityMode != "forwarded" && n.IdentityMode != "offline" {
 			return fmt.Errorf("invalid identity mode for %s", n.ID)
 		}
+		if len(declaredGroups) > 0 {
+			grp, ok := declaredGroups[n.NetworkID]
+			if !ok {
+				return fmt.Errorf("node %s references unknown server group %s", n.ID, n.NetworkID)
+			}
+			if grp.IdentityMode != "" && grp.IdentityMode != n.IdentityMode {
+				return fmt.Errorf("node %s identity mode %s conflicts with group %s identity mode %s", n.ID, n.IdentityMode, grp.ID, grp.IdentityMode)
+			}
+		}
 		if mode, exists := networkModes[n.NetworkID]; exists && mode != n.IdentityMode {
 			return errors.New("nodes in a network must use the same identity mode")
 		}
@@ -315,8 +371,7 @@ func (c Config) Validate() error {
 		}
 	}
 	routeIDs := map[string]bool{}
-	conversationNetworks := map[string]string{}
-	commandRoutes := map[string]bool{}
+	commandPrefixes := map[string]map[string]bool{}
 	for _, r := range c.Routes {
 		if !localID.MatchString(r.ID) || routeIDs[r.ID] {
 			return errors.New("invalid or duplicate route ID")
@@ -367,31 +422,47 @@ func (c Config) Validate() error {
 			network = n.NetworkID
 		}
 		conversationKey := r.ConnectionID + "\x1f" + r.Conversation.Key()
-		if previous, exists := conversationNetworks[conversationKey]; exists && previous != network {
-			return errors.New("one bot conversation cannot map to multiple identity networks")
+		if len(r.CommandPrefix) > 64 || strings.ContainsAny(r.CommandPrefix, "\r\n\x00") {
+			return errors.New("route command_prefix is invalid")
 		}
-		conversationNetworks[conversationKey] = network
-		if r.Commands && commandRoutes[conversationKey] {
-			return errors.New("one conversation must have a single command route")
+		if r.Commands {
+			prefixes := commandPrefixes[conversationKey]
+			if prefixes == nil {
+				prefixes = map[string]bool{}
+				commandPrefixes[conversationKey] = prefixes
+			}
+			normPrefix := strings.TrimSpace(r.CommandPrefix)
+			if prefixes[normPrefix] {
+				return errors.New("command routes sharing a conversation require distinct command_prefix values")
+			}
+			prefixes[normPrefix] = true
 		}
-		commandRoutes[conversationKey] = commandRoutes[conversationKey] || r.Commands
 		if len(r.BotPrefix) > 256 || len(r.GamePrefix) > 256 {
 			return errors.New("route prefix is too long")
 		}
 	}
 	commandIDs := map[string]bool{}
 	for _, command := range c.Commands {
-		if !localID.MatchString(command.Name) || commandIDs[command.Name] {
-			return errors.New("invalid or duplicate command name")
-		}
-		commandIDs[command.Name] = true
-		switch command.Name {
-		case "bind", "unbind", "bindings", "online", "help", "profile", "inventory", "tps":
-			return errors.New("command name is reserved")
-		}
 		n, exists := nodes[command.NodeID]
 		if !exists {
 			return errors.New("command references unknown node")
+		}
+		if command.GroupID != "" && command.GroupID != n.NetworkID {
+			return errors.New("command group_id does not match node network_id")
+		}
+		cmdKey := n.ID + "\x1f" + command.Name
+		if !localID.MatchString(command.Name) || commandIDs[cmdKey] {
+			return errors.New("invalid or duplicate command name")
+		}
+		commandIDs[cmdKey] = true
+		for _, rid := range command.RouteIDs {
+			if !routeIDs[rid] {
+				return fmt.Errorf("command %s references unknown route %s", command.Name, rid)
+			}
+		}
+		switch command.Name {
+		case "bind", "unbind", "bindings", "online", "help", "profile", "inventory", "tps":
+			return errors.New("command name is reserved")
 		}
 		allowed := false
 		for _, a := range n.Actions {
@@ -438,6 +509,99 @@ func (c Config) Node(id string) (Node, bool) {
 		}
 	}
 	return Node{}, false
+}
+
+// EffectiveGroups returns explicit server_groups merged with any implicit groups
+// derived from configured nodes, preserving deterministic order.
+func (c Config) EffectiveGroups() []EffectiveGroup {
+	order := []string{}
+	byID := map[string]*EffectiveGroup{}
+	for _, g := range c.ServerGroups {
+		whitelist := true
+		if g.WhitelistEnabled != nil {
+			whitelist = *g.WhitelistEnabled
+		}
+		b := c.Binding
+		if g.Binding != nil {
+			b = *g.Binding
+		}
+		mode := g.IdentityMode
+		if mode == "" {
+			mode = "online"
+		}
+		name := g.Name
+		if name == "" {
+			name = g.ID
+		}
+		byID[g.ID] = &EffectiveGroup{
+			ID:               g.ID,
+			Name:             name,
+			IdentityMode:     mode,
+			WhitelistEnabled: whitelist,
+			Binding:          b,
+			NodeIDs:          []string{},
+			Notes:            g.Notes,
+		}
+		order = append(order, g.ID)
+	}
+	for _, n := range c.Nodes {
+		eg, exists := byID[n.NetworkID]
+		if !exists {
+			eg = &EffectiveGroup{
+				ID:               n.NetworkID,
+				Name:             n.NetworkID,
+				IdentityMode:     n.IdentityMode,
+				WhitelistEnabled: true,
+				Binding:          c.Binding,
+				NodeIDs:          []string{},
+			}
+			byID[n.NetworkID] = eg
+			order = append(order, n.NetworkID)
+		} else if eg.IdentityMode == "" || (n.IdentityMode != "" && len(eg.NodeIDs) == 0) {
+			// Check explicit declared IdentityMode vs inferred
+			for _, sg := range c.ServerGroups {
+				if sg.ID == n.NetworkID && sg.IdentityMode == "" {
+					eg.IdentityMode = n.IdentityMode
+				}
+			}
+		}
+		eg.NodeIDs = append(eg.NodeIDs, n.ID)
+	}
+	out := make([]EffectiveGroup, 0, len(order))
+	for _, id := range order {
+		out = append(out, *byID[id])
+	}
+	return out
+}
+
+func (c Config) Group(id string) (EffectiveGroup, bool) {
+	for _, g := range c.EffectiveGroups() {
+		if g.ID == id {
+			return g, true
+		}
+	}
+	return EffectiveGroup{}, false
+}
+
+func (c Config) BindingFor(networkID string) Binding {
+	if g, ok := c.Group(networkID); ok {
+		return g.Binding
+	}
+	return c.Binding
+}
+
+func (c Config) WhitelistEnabledFor(networkID string) bool {
+	if g, ok := c.Group(networkID); ok {
+		return g.WhitelistEnabled
+	}
+	return true
+}
+
+func (c Config) ResolveBindingPolicy(networkID string) (Binding, bool) {
+	if g, ok := c.Group(networkID); ok {
+		return g.Binding, g.WhitelistEnabled
+	}
+	return c.Binding, true
 }
 
 func (c Config) validateDatabase() error {
