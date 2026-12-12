@@ -82,7 +82,7 @@ type Service struct {
 
 func New() *Service { return &Service{cooldowns: map[string]time.Time{}} }
 
-func (s *Service) Prepare(c config.Command, actor adapter.Actor, player string, args []string) (string, error) {
+func (s *Service) Evaluate(c config.Command, actor adapter.Actor, player string, args []string) (string, error) {
 	if len(args) != len(c.Arguments) {
 		return "", fault.New("INVALID_INPUT", "快捷命令参数数量不正确")
 	}
@@ -112,13 +112,48 @@ func (s *Service) Prepare(c config.Command, actor adapter.Actor, player string, 
 		}
 		replacements = append(replacements, "{"+strconv.Itoa(i)+"}", arg)
 	}
-	key := c.Name + "\x1f" + actor.Key()
+	return strings.NewReplacer(replacements...).Replace(c.Template), nil
+}
+
+func ValidateTemplateSyntax(c config.Command) error {
+	if len(c.Template) == 0 || len(c.Arguments) > 16 {
+		return errors.New("命令模板或参数配置无效")
+	}
+	for _, pat := range c.Arguments {
+		if _, err := regexp.Compile("^(?:" + pat + ")$"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func cooldownKey(c config.Command, actor adapter.Actor) string {
+	return c.NodeID + "\x1f" + c.Name + "\x1f" + actor.Key()
+}
+
+func (s *Service) CheckCooldown(c config.Command, actor adapter.Actor) error {
+	key := cooldownKey(c, actor)
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for key, until := range s.cooldowns {
+	if until, ok := s.cooldowns[key]; ok && now.Before(until) {
+		return fault.New("RATE_LIMITED", "快捷命令仍在冷却中")
+	}
+	return nil
+}
+
+func (s *Service) Prepare(c config.Command, actor adapter.Actor, player string, args []string) (string, error) {
+	rendered, err := s.Evaluate(c, actor, player, args)
+	if err != nil {
+		return "", err
+	}
+	key := cooldownKey(c, actor)
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, until := range s.cooldowns {
 		if !now.Before(until) {
-			delete(s.cooldowns, key)
+			delete(s.cooldowns, k)
 		}
 	}
 	if now.Before(s.cooldowns[key]) {
@@ -128,5 +163,5 @@ func (s *Service) Prepare(c config.Command, actor adapter.Actor, player string, 
 		return "", fault.New("BUSY", "命令请求过多")
 	}
 	s.cooldowns[key] = now.Add(time.Duration(c.CooldownSeconds) * time.Second)
-	return strings.NewReplacer(replacements...).Replace(c.Template), nil
+	return rendered, nil
 }

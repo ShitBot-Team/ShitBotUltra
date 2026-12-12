@@ -37,15 +37,29 @@ type cachedCode struct {
 	code    string
 	expires time.Time
 }
+type PolicyResolver func(networkID string) (config.Binding, bool)
+
 type Service struct {
 	db       storage.Database
 	settings config.Binding
+	resolve  PolicyResolver
 	mu       sync.Mutex
 	codes    map[string]cachedCode
 }
 
 func New(db storage.Database, settings config.Binding) *Service {
-	return &Service{db: db, settings: settings, codes: map[string]cachedCode{}}
+	return NewWithResolver(db, settings, nil)
+}
+
+func NewWithResolver(db storage.Database, settings config.Binding, resolve PolicyResolver) *Service {
+	return &Service{db: db, settings: settings, resolve: resolve, codes: map[string]cachedCode{}}
+}
+
+func (s *Service) policy(network string) (config.Binding, bool) {
+	if s.resolve != nil {
+		return s.resolve(network)
+	}
+	return s.settings, true
 }
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -179,11 +193,12 @@ func Insert(ctx context.Context, q storage.Querier, r Record, maxPlayers int) er
 }
 
 func (s *Service) Add(ctx context.Context, r Record) error {
+	policy, _ := s.policy(r.NetworkID)
 	return s.db.Transaction(ctx, func(tx storage.Querier) error {
 		if _, err := storage.LockRevision(ctx, tx); err != nil {
 			return err
 		}
-		if err := Insert(ctx, tx, r, s.settings.MaxPlayersPerIdentity); err != nil {
+		if err := Insert(ctx, tx, r, policy.MaxPlayersPerIdentity); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM bind_codes WHERE network_id=? AND player_name=?", r.NetworkID, r.Player.Name); err != nil {
@@ -226,7 +241,21 @@ func (s *Service) Authorize(ctx context.Context, node config.Node, player bridge
 	if player.IdentityMode != node.IdentityMode || (player.IdentityMode != "offline" && player.UUID == "") {
 		return bridge.LoginDecision{}, fault.New("IDENTITY_CONFLICT", "玩家身份与节点配置不匹配")
 	}
-	if !s.settings.Enabled || !node.LoginGate {
+	if node.LoginGate {
+		blacklisted, reason, err := s.isBlacklisted(ctx, s.db, node.NetworkID, player.Name, player.UUID)
+		if err != nil {
+			return bridge.LoginDecision{}, err
+		}
+		if blacklisted {
+			msg := "你已被加入当前服务器群组的黑名单"
+			if reason != "" {
+				msg += "：" + reason
+			}
+			return bridge.LoginDecision{Allowed: false, Reason: msg}, nil
+		}
+	}
+	policy, whitelistEnabled := s.policy(node.NetworkID)
+	if !policy.Enabled || !whitelistEnabled || !node.LoginGate {
 		return bridge.LoginDecision{Allowed: true}, nil
 	}
 	var decision bridge.LoginDecision
@@ -271,6 +300,7 @@ func (s *Service) Authorize(ctx context.Context, node config.Node, player bridge
 func digest(salt, code string) []byte { sum := sha256.Sum256([]byte(salt + ":" + code)); return sum[:] }
 
 func (s *Service) issue(ctx context.Context, network string, player bridge.Player) (bridge.LoginDecision, error) {
+	policy, _ := s.policy(network)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now().UTC()
@@ -282,7 +312,7 @@ func (s *Service) issue(ctx context.Context, network string, player bridge.Playe
 	}
 	if c, ok := s.codes[key]; ok && c.player == player {
 		var remaining int
-		if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM bind_codes WHERE network_id=? AND player_name=? AND expires_at>? AND attempts<?", network, player.Name, now.UnixMilli(), s.settings.MaxAttempts).Scan(&remaining); err != nil {
+		if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM bind_codes WHERE network_id=? AND player_name=? AND expires_at>? AND attempts<?", network, player.Name, now.UnixMilli(), policy.MaxAttempts).Scan(&remaining); err != nil {
 			return bridge.LoginDecision{}, err
 		}
 		if remaining == 1 {
@@ -296,7 +326,7 @@ func (s *Service) issue(ctx context.Context, network string, player bridge.Playe
 	if err != nil {
 		return bridge.LoginDecision{}, err
 	}
-	c := cachedCode{player: player, code: fmt.Sprintf("%08d", n), expires: now.Add(time.Duration(s.settings.CodeTTLSeconds) * time.Second)}
+	c := cachedCode{player: player, code: fmt.Sprintf("%08d", n), expires: now.Add(time.Duration(policy.CodeTTLSeconds) * time.Second)}
 	salt := securefs.ID()
 	err = s.db.Transaction(ctx, func(tx storage.Querier) error {
 		// Recheck after the initial whitelist lookup: a concurrent administrator or
@@ -315,7 +345,7 @@ func (s *Service) issue(ctx context.Context, network string, player bridge.Playe
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if expires > now.UnixMilli() && attempts >= s.settings.MaxAttempts {
+		if expires > now.UnixMilli() && attempts >= policy.MaxAttempts {
 			return fault.New("RATE_LIMITED", "验证尝试过多，请等待验证码过期")
 		}
 		if expires <= now.UnixMilli() {
@@ -348,6 +378,7 @@ func (s *Service) Redeem(ctx context.Context, network, name, code string, owner 
 	if name == "" || len(name) > 256 || len(code) > 64 {
 		return Record{}, fault.New("INVALID_INPUT", "玩家名或验证码无效")
 	}
+	policy, _ := s.policy(network)
 	now := time.Now().UTC()
 	var result Record
 	var rejected error
@@ -359,7 +390,7 @@ func (s *Service) Redeem(ctx context.Context, network, name, code string, owner 
 		}
 		var attempts int
 		var attemptExp int64
-		newExp := now.Add(time.Duration(s.settings.AttemptWindowSeconds) * time.Second).UnixMilli()
+		newExp := now.Add(time.Duration(policy.AttemptWindowSeconds) * time.Second).UnixMilli()
 		attemptQuery := "SELECT attempts, expires_at FROM bind_attempts WHERE network_id=? AND actor_key=?"
 		if tx.Dialect() != storage.DialectSQLite {
 			attemptQuery += " FOR UPDATE"
@@ -383,7 +414,7 @@ func (s *Service) Redeem(ctx context.Context, network, name, code string, owner 
 				return err
 			}
 		}
-		if attempts > s.settings.MaxAttempts {
+		if attempts > policy.MaxAttempts {
 			rejected = fault.New("RATE_LIMITED", "验证尝试过多，请稍后再试")
 			return nil
 		}
@@ -401,7 +432,7 @@ func (s *Service) Redeem(ctx context.Context, network, name, code string, owner 
 		if err != nil {
 			return err
 		}
-		if expires <= now.UnixMilli() || failures >= s.settings.MaxAttempts {
+		if expires <= now.UnixMilli() || failures >= policy.MaxAttempts {
 			rejected = fault.New("INVALID_CODE", "验证码无效或已过期")
 			return nil
 		}
@@ -411,7 +442,7 @@ func (s *Service) Redeem(ctx context.Context, network, name, code string, owner 
 			return err
 		}
 		result = Record{NetworkID: network, Player: p, Owner: &owner, CreatedAt: now, UpdatedAt: now}
-		if err := Insert(ctx, tx, result, s.settings.MaxPlayersPerIdentity); err != nil {
+		if err := Insert(ctx, tx, result, policy.MaxPlayersPerIdentity); err != nil {
 			if e := fault.Public(err); e.Code != "INTERNAL" {
 				rejected = err
 				return nil

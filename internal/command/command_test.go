@@ -290,8 +290,14 @@ func TestServicePrepareCooldownsPruningCapacityAndConcurrency(t *testing.T) {
 			t.Fatalf("different scope should not share cooldown: %v", err)
 		}
 
+		// Different server nodes with identical command names keep independent cooldowns.
+		cmdOtherNode := config.Command{Name: "heal", NodeID: "srv-2", Template: "heal {player}", RequireBinding: true, CooldownSeconds: 60}
+		if _, err := svc.Prepare(cmdOtherNode, actorQQNum, "Steve", nil); err != nil {
+			t.Fatalf("different node should not share cooldown: %v", err)
+		}
+
 		// Backdate one cooldown deterministically to verify pruning without sleeping.
-		expiredKey := cmdA.Name + "\x1f" + actorQQNum.Key()
+		expiredKey := cooldownKey(cmdA, actorQQNum)
 		svc.mu.Lock()
 		svc.cooldowns[expiredKey] = time.Now().Add(-time.Second)
 		svc.mu.Unlock()
