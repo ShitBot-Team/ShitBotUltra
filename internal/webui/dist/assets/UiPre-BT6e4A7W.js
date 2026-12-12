@@ -1,0 +1,1 @@
+import{J as e,T as t,m as n,o as r,u as i,y as a}from"./format-vBiL-AQ6.js";var o={class:`output`},s=a({__name:`UiPre`,props:{value:{}},setup(a){let s=a,c=i(()=>typeof s.value==`string`?s.value:r(s.value));return(r,i)=>(t(),n(`pre`,o,e(c.value),1))}});export{s as t};

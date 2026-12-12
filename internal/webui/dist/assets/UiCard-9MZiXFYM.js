@@ -1,0 +1,1 @@
+import{D as e,J as t,T as n,d as r,m as i,p as a,y as o}from"./format-vBiL-AQ6.js";var s={class:`card`},c={class:`card-heading`},l={key:0,class:`muted`},u=o({__name:`UiCard`,props:{title:{},subtitle:{}},setup(o){return(u,d)=>(n(),i(`section`,s,[r(`div`,c,[r(`h2`,null,t(o.title),1),o.subtitle?(n(),i(`p`,l,t(o.subtitle),1)):a(``,!0)]),e(u.$slots,`default`)]))}});export{u as t};
