@@ -334,6 +334,28 @@
       "if": {
         "properties": {
           "kind": {
+            "const": "event"
+          },
+          "type": {
+            "const": "server.telemetry"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/server_performance"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
             "const": "request"
           },
           "type": {

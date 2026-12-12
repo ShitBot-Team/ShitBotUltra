@@ -56,7 +56,7 @@ func (e *Engine) HandleGame(ctx context.Context, node config.Node, envelope brid
 		if json.Unmarshal(envelope.Payload, &perf) != nil {
 			return nil, fault.New("INVALID_INPUT", "节点遥测数据格式无效")
 		}
-		if perf.OnlinePlayers < 0 || perf.MaxPlayers < 0 || perf.UsedMemoryBytes < 0 || perf.MaxMemoryBytes < 0 {
+		if !validPerformanceMetrics(perf) {
 			return nil, fault.New("INVALID_INPUT", "节点遥测指标无效")
 		}
 		e.Hub.UpdateTelemetry(node.ID, perf)

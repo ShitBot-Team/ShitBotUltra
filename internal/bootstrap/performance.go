@@ -55,13 +55,7 @@ func (e *Engine) Performance(ctx context.Context, nodeIDs []string) []MinecraftP
 				result[index].ErrorCode = "METRIC_UNAVAILABLE"
 				return
 			}
-			for _, value := range []*float64{metrics.TPS, metrics.TPS5Minutes, metrics.TPS15Minutes, metrics.MSPT, metrics.CPUPercent} {
-				if value != nil && (math.IsNaN(*value) || math.IsInf(*value, 0) || *value < 0) {
-					result[index].ErrorCode = "INVALID_RESPONSE"
-					return
-				}
-			}
-			if metrics.OnlinePlayers < 0 || metrics.MaxPlayers < 0 || metrics.UsedMemoryBytes < 0 || metrics.MaxMemoryBytes < 0 || metrics.SystemUsedMemoryBytes < 0 || metrics.SystemTotalMemoryBytes < 0 {
+			if !validPerformanceMetrics(metrics) {
 				result[index].ErrorCode = "INVALID_RESPONSE"
 				return
 			}
@@ -71,4 +65,18 @@ func (e *Engine) Performance(ctx context.Context, nodeIDs []string) []MinecraftP
 	}
 	workers.Wait()
 	return result
+}
+
+func validPerformanceMetrics(metrics bridge.ServerPerformance) bool {
+	for _, value := range []*float64{metrics.TPS, metrics.TPS5Minutes, metrics.TPS15Minutes, metrics.MSPT, metrics.CPUPercent} {
+		if value != nil && (math.IsNaN(*value) || math.IsInf(*value, 0) || *value < 0) {
+			return false
+		}
+	}
+	return metrics.OnlinePlayers >= 0 &&
+		metrics.MaxPlayers >= 0 &&
+		metrics.UsedMemoryBytes >= 0 &&
+		metrics.MaxMemoryBytes >= 0 &&
+		metrics.SystemUsedMemoryBytes >= 0 &&
+		metrics.SystemTotalMemoryBytes >= 0
 }

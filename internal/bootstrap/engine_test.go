@@ -1178,6 +1178,31 @@ func TestMessageForwardingBotAndGame(t *testing.T) {
 	if !strings.Contains(string(dlvFail.Data), `"UNAVAILABLE"`) {
 		t.Fatalf("expected UNAVAILABLE delivery.failed, got %s", string(dlvFail.Data))
 	}
+
+	// server.telemetry validates negative extended metrics and stores valid telemetry payloads.
+	negCPU := -0.5
+	badPerfPayload, _ := json.Marshal(bridge.ServerPerformance{
+		MeasuredAt: time.Now().UTC(), CPUPercent: &negCPU, OnlinePlayers: 1, MaxPlayers: 10,
+	})
+	if _, err := h.engine.HandleGame(context.Background(), h.engine.Config.Nodes[0], bridge.Envelope{
+		ProtocolVersion: bridge.Version, Kind: "event", Type: "server.telemetry", MessageID: "tel-bad",
+		NodeID: "n1", BootID: "boot-node-1", Sequence: 9, OccurredAt: time.Now().UTC(), Payload: badPerfPayload,
+	}); !fault.Is(err, "INVALID_INPUT") {
+		t.Fatalf("expected INVALID_INPUT for negative cpu_percent, got %v", err)
+	}
+
+	okTPS := 19.75
+	okCPU := 23.5
+	okPerfPayload, _ := json.Marshal(bridge.ServerPerformance{
+		MeasuredAt: time.Now().UTC(), TPS: &okTPS, OnlinePlayers: 2, MaxPlayers: 20,
+		CPUPercent: &okCPU, SystemUsedMemoryBytes: 4 << 30, SystemTotalMemoryBytes: 16 << 30,
+	})
+	if _, err := h.engine.HandleGame(context.Background(), h.engine.Config.Nodes[0], bridge.Envelope{
+		ProtocolVersion: bridge.Version, Kind: "event", Type: "server.telemetry", MessageID: "tel-ok",
+		NodeID: "n1", BootID: "boot-node-1", Sequence: 10, OccurredAt: time.Now().UTC(), Payload: okPerfPayload,
+	}); err != nil {
+		t.Fatalf("HandleGame server.telemetry: %v", err)
+	}
 }
 
 func TestObservedConversationUpdates(t *testing.T) {
