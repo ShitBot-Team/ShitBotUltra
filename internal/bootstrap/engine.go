@@ -54,6 +54,7 @@ type Engine struct {
 	Telemetry   *telemetry.Sampler
 	Adapters    map[string]adapter.Adapter
 	AdminToken   string
+	desktopToken string
 	Dir          string
 	adminTokenMu sync.RWMutex
 	otherSecrets map[string]bool
@@ -190,12 +191,29 @@ func (e *Engine) SetAdminToken(token string) {
 	e.AdminToken = token
 }
 
+func (e *Engine) DesktopToken() string {
+	e.adminTokenMu.RLock()
+	defer e.adminTokenMu.RUnlock()
+	return e.desktopToken
+}
+
+func (e *Engine) SetDesktopToken(token string) {
+	e.adminTokenMu.Lock()
+	defer e.adminTokenMu.Unlock()
+	e.desktopToken = token
+}
+
 func (e *Engine) IsDefaultAdminToken() bool {
 	return e.CurrentAdminToken() == config.DefaultAdminToken
 }
 
 func (e *Engine) TokenConflictsWithOtherSecret(token string) bool {
-	return e.otherSecrets[token]
+	if e.otherSecrets[token] {
+		return true
+	}
+	e.adminTokenMu.RLock()
+	defer e.adminTokenMu.RUnlock()
+	return e.desktopToken != "" && token == e.desktopToken
 }
 
 func (e *Engine) Start() error {

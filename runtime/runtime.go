@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -71,6 +73,14 @@ func New(options Options) (*Runtime, error) {
 	if options.WebUI != nil {
 		enabled := *options.WebUI
 		options.WebUI = &enabled
+	}
+	if options.Port < 0 || options.Port > 65535 {
+		return nil, fmt.Errorf("invalid port override %d", options.Port)
+	}
+	if options.DesktopToken != "" {
+		if len(options.DesktopToken) < 32 || len(options.DesktopToken) > 4096 || strings.ContainsAny(options.DesktopToken, "\r\n\x00") || options.DesktopToken == config.DefaultAdminToken {
+			return nil, errors.New("invalid desktop trust token")
+		}
 	}
 	return &Runtime{options: options, done: make(chan struct{}), ready: make(chan struct{}), status: Status{Component: ComponentID, Version: options.Version, AdminAPIVersion: AdminAPIVersion, BridgeProtocolVersion: bridge.Version, State: "new", Nodes: []NodeStatus{}, Adapters: []adapter.Status{}}}, nil
 }
@@ -138,6 +148,13 @@ func (r *Runtime) Run(parent context.Context) (runErr error) {
 	if err != nil {
 		return fmt.Errorf("load configuration: %w", err)
 	}
+	if r.options.Port > 0 {
+		host, _, splitErr := net.SplitHostPort(cfg.HTTP.Listen)
+		if splitErr != nil {
+			host = "127.0.0.1"
+		}
+		cfg.HTTP.Listen = net.JoinHostPort(host, strconv.Itoa(r.options.Port))
+	}
 	var tlsConfig *tls.Config
 	if cfg.HTTP.TLSCert != "" {
 		cert, err := tls.LoadX509KeyPair(config.ResolvePath(dir, cfg.HTTP.TLSCert), config.ResolvePath(dir, cfg.HTTP.TLSKey))
@@ -156,6 +173,9 @@ func (r *Runtime) Run(parent context.Context) (runErr error) {
 		return err
 	}
 	defer engine.Close()
+	if r.options.DesktopToken != "" {
+		engine.SetDesktopToken(r.options.DesktopToken)
+	}
 	if err := engine.ConfigureUpdates(r.options.Updates); err != nil {
 		return err
 	}

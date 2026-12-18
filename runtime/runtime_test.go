@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -158,6 +160,47 @@ func TestRuntimeAdminTokenPolicyAndPublicListenerGuard(t *testing.T) {
 	}, ifMatch)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected public listener save to succeed after token rotation, got %d (%s)", resp.StatusCode, string(saveBody))
+	}
+
+	cancel()
+	if err := <-runDone; err != nil {
+		t.Fatalf("Runtime exited with error: %v", err)
+	}
+}
+
+func TestRuntimePortOverride(t *testing.T) {
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := probe.Addr().(*net.TCPAddr).Port
+	_ = probe.Close()
+
+	dir := t.TempDir()
+	webuiEnabled := false
+	rt, err := New(Options{ConfigDir: dir, Version: "test-1.0", WebUI: &webuiEnabled, Port: port})
+	if err != nil {
+		t.Fatalf("runtime.New with Port failed: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runDone := make(chan error, 1)
+	go func() { runDone <- rt.Run(ctx) }()
+
+	waitCtx, waitCancel := context.WithTimeout(ctx, 10*time.Second)
+	defer waitCancel()
+	if err := rt.WaitReady(waitCtx); err != nil {
+		t.Fatalf("WaitReady failed: %v", err)
+	}
+
+	expectedURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	if got := rt.Status().URL; got != expectedURL {
+		t.Fatalf("expected status URL %q, got %q", expectedURL, got)
+	}
+	rawCfg, err := os.ReadFile(filepath.Join(dir, "config.yaml"))
+	if err != nil || !strings.Contains(string(rawCfg), "127.0.0.1:17880") {
+		t.Fatalf("expected config.yaml on disk to remain unchanged with default listen, got err=%v", err)
 	}
 
 	cancel()

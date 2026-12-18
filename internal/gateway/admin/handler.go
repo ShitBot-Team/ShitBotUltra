@@ -39,6 +39,7 @@ func New(engine *bootstrap.Engine, status func() any, listenAddress string) *Han
 		respond(w, http.StatusOK, map[string]any{"nodes": engine.Hub.Status(), "adapters": engine.AdapterStatus()})
 	})
 	h.mux.HandleFunc("GET /api/v1/events", h.stream)
+	h.mux.HandleFunc("GET /api/v1/ws", h.streamWebSocket)
 	h.mux.HandleFunc("GET /api/v1/config", h.getConfig)
 	h.mux.HandleFunc("PUT /api/v1/config", h.saveConfig)
 	h.mux.HandleFunc("POST /api/v1/config/validate", h.validateConfig)
@@ -101,18 +102,41 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !h.checkOrigin(w, r) {
 		return
 	}
-	auth := r.Header.Get("Authorization")
-	if !strings.HasPrefix(auth, "Bearer ") || subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth, "Bearer ")), []byte(h.engine.CurrentAdminToken())) != 1 {
+	if !h.isAuthorized(r) {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		respond(w, http.StatusUnauthorized, map[string]any{"error": map[string]string{"code": "UNAUTHORIZED", "message": "需要管理凭据"}})
 		return
 	}
-	if r.URL.Path != "/api/v1/events" {
+	if r.URL.Path != "/api/v1/events" && r.URL.Path != "/api/v1/ws" {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 		defer cancel()
 		r = r.WithContext(ctx)
 	}
 	h.mux.ServeHTTP(w, r)
+}
+
+func (h *Handler) isAuthorized(r *http.Request) bool {
+	auth := r.Header.Get("Authorization")
+	if !strings.HasPrefix(auth, "Bearer ") {
+		return false
+	}
+	supplied := strings.TrimPrefix(auth, "Bearer ")
+	if subtle.ConstantTimeCompare([]byte(supplied), []byte(h.engine.CurrentAdminToken())) == 1 {
+		return true
+	}
+	if desktopTok := h.engine.DesktopToken(); desktopTok != "" && isLoopbackRemoteAddr(r.RemoteAddr) {
+		return subtle.ConstantTimeCompare([]byte(supplied), []byte(desktopTok)) == 1
+	}
+	return false
+}
+
+func isLoopbackRemoteAddr(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
 }
 
 func respond(w http.ResponseWriter, status int, value any) {
@@ -234,6 +258,7 @@ func (h *Handler) changeAdminToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.engine.SetAdminToken(validated)
+	h.engine.Events.Publish("admin_token.changed", map[string]any{"default_admin_token": false})
 	respond(w, http.StatusOK, map[string]any{
 		"updated":             true,
 		"token":               validated,

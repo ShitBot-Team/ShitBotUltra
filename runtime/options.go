@@ -29,6 +29,13 @@ type Options struct {
 	// WebUI overrides the initial page switch; the authenticated API can change
 	// it later. Nil uses the persisted configuration.
 	WebUI *bool
+	// Port overrides the HTTP/WebSocket listener port in cfg.HTTP.Listen when
+	// set between 1 and 65535 without modifying config.yaml on disk.
+	Port int
+	// DesktopToken is an optional ephemeral token supplied by a co-located
+	// Desktop host; accepted only on loopback connections so WebUI admin token
+	// rotation does not disconnect the local Desktop process.
+	DesktopToken string
 }
 
 type NodeStatus struct {
