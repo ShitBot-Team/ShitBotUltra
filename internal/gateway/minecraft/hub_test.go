@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/ShitBot-Team/ShitBotUltra/internal/fault"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/storage/sqlite"
 	"github.com/coder/websocket"
+	"github.com/santhosh-tekuri/jsonschema/v5"
 )
 
 type stubHandler struct {
@@ -123,6 +125,7 @@ func makeHelloEnvelope(node config.Node, bootID string, hello bridge.Hello) brid
 	payload, _ := json.Marshal(hello)
 	return bridge.Envelope{
 		ProtocolVersion: bridge.Version,
+		SBU:             "sbu-test",
 		Kind:            "control",
 		Type:            "hello",
 		MessageID:       "hello-" + bootID,
@@ -155,6 +158,7 @@ func dialNode(t *testing.T, srvURL, nodeID, token string) (*websocket.Conn, *htt
 	defer cancel()
 	return websocket.Dial(ctx, wsURL(srvURL), &websocket.DialOptions{
 		HTTPHeader: http.Header{
+			"X-SBU-Client":  []string{"sbu-test"},
 			"X-SBU-Node-ID": []string{nodeID},
 			"Authorization": []string{"Bearer " + token},
 		},
@@ -242,6 +246,7 @@ func TestServeHTTPAuthOriginAndConflict(t *testing.T) {
 	// Non-empty Origin rejected with 403.
 	req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
 	req.Header.Set("Origin", "https://evil.example.com")
+	req.Header.Set("X-SBU-Client", "sbu-test")
 	req.Header.Set("X-SBU-Node-ID", node.ID)
 	req.Header.Set("Authorization", "Bearer node-secret")
 	resp, err = http.DefaultClient.Do(req)
@@ -251,6 +256,34 @@ func TestServeHTTPAuthOriginAndConflict(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("Origin header status = %d, want 403", resp.StatusCode)
+	}
+
+	// Missing or invalid X-SBU-Client / sbu header rejected with 400 BEFORE node/token auth.
+	for _, tc := range []struct {
+		name   string
+		header string
+		value  string
+	}{
+		{name: "missing sbu", header: "", value: ""},
+		{name: "invalid prefix", header: "X-SBU-Client", value: "mc-plugin"},
+		{name: "underscore after sbu", header: "X-SBU-Client", value: "sbu_plugin"},
+		{name: "trailing hyphen", header: "X-SBU-Client", value: "sbu-"},
+		{name: "fallback invalid sbu", header: "sbu", value: "bad tag"},
+	} {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
+		if tc.header != "" {
+			req.Header.Set(tc.header, tc.value)
+		}
+		req.Header.Set("X-SBU-Node-ID", node.ID)
+		req.Header.Set("Authorization", "Bearer node-secret")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s status = %d, want 400", tc.name, resp.StatusCode)
+		}
 	}
 
 	// Unknown node, missing Bearer prefix, wrong token -> 401.
@@ -264,6 +297,7 @@ func TestServeHTTPAuthOriginAndConflict(t *testing.T) {
 		{name: "wrong token", nodeID: node.ID, auth: "Bearer wrong"},
 	} {
 		req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
+		req.Header.Set("X-SBU-Client", "sbu-test")
 		req.Header.Set("X-SBU-Node-ID", tc.nodeID)
 		req.Header.Set("Authorization", tc.auth)
 		resp, err := http.DefaultClient.Do(req)
@@ -331,6 +365,18 @@ func TestHandshakeValidationAndStatus(t *testing.T) {
 		raw  func() []byte
 	}{
 		{name: "bad json", raw: func() []byte { return []byte("{") }},
+		{name: "missing sbu", raw: func() []byte {
+			e := makeHelloEnvelope(nodeA, "b1", defaultHello(nodeA, "b1"))
+			e.SBU = ""
+			b, _ := json.Marshal(e)
+			return b
+		}},
+		{name: "invalid sbu", raw: func() []byte {
+			e := makeHelloEnvelope(nodeA, "b1", defaultHello(nodeA, "b1"))
+			e.SBU = "invalid_client"
+			b, _ := json.Marshal(e)
+			return b
+		}},
 		{name: "wrong envelope version", raw: func() []byte {
 			e := makeHelloEnvelope(nodeA, "b1", defaultHello(nodeA, "b1"))
 			e.ProtocolVersion = 2
@@ -418,7 +464,7 @@ func TestHandshakeValidationAndStatus(t *testing.T) {
 
 	// Valid handshake on alpha verifies welcome fields, GameConnected, and Status().
 	conn, welcomeEnv, welcome := connectAndHandshake(t, srv.URL, nodeA, "tok-a", "boot-ok")
-	if welcomeEnv.ProtocolVersion != bridge.Version || welcomeEnv.Kind != "control" || welcomeEnv.Type != "welcome" || welcomeEnv.Sequence != 1 || welcomeEnv.NodeID != nodeA.ID || welcomeEnv.BootID != "boot-ok" {
+	if welcomeEnv.ProtocolVersion != bridge.Version || welcomeEnv.SBU != bridgeSBUClientTag || welcomeEnv.Kind != "control" || welcomeEnv.Type != "welcome" || welcomeEnv.Sequence != 1 || welcomeEnv.NodeID != nodeA.ID || welcomeEnv.BootID != "boot-ok" {
 		t.Fatalf("unexpected welcome envelope: %+v", welcomeEnv)
 	}
 	if welcome.ProtocolVersion != bridge.Version || welcome.SessionID == "" || welcome.ServerTime.IsZero() || welcome.HeartbeatSeconds != 20 || welcome.MaxMessageBytes != maxMessage || welcome.ResumeSequence != 0 || !welcome.SnapshotRequired {
@@ -438,6 +484,31 @@ func TestHandshakeValidationAndStatus(t *testing.T) {
 	}
 	_ = conn.Close(websocket.StatusNormalClosure, "bye")
 	waitDisconnected(t, h, "alpha:boot-ok")
+
+	// Fallback `sbu` header on upgrade also succeeds when X-SBU-Client is omitted.
+	dialCtx, dialCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer dialCancel()
+	connFallback, respFallback, err := websocket.Dial(dialCtx, wsURL(srv.URL), &websocket.DialOptions{
+		HTTPHeader: http.Header{
+			"sbu":           []string{"sbu-paper-1.21"},
+			"X-SBU-Node-ID": []string{nodeB.ID},
+			"Authorization": []string{"Bearer tok-b"},
+		},
+		CompressionMode: websocket.CompressionDisabled,
+	})
+	if respFallback != nil && respFallback.Body != nil {
+		_ = respFallback.Body.Close()
+	}
+	if err != nil {
+		t.Fatalf("fallback sbu header dial failed: %v", err)
+	}
+	writeEnv(t, connFallback, makeHelloEnvelope(nodeB, "boot-fb", defaultHello(nodeB, "boot-fb")))
+	fbWelcome := readEnv(t, connFallback)
+	if fbWelcome.SBU != bridgeSBUClientTag || fbWelcome.Type != "welcome" {
+		t.Fatalf("unexpected fallback welcome: %+v", fbWelcome)
+	}
+	_ = connFallback.Close(websocket.StatusNormalClosure, "bye")
+	waitDisconnected(t, h, "zeta:boot-fb")
 }
 
 func TestCursorPersistenceAuthoritySnapshotAndRejection(t *testing.T) {
@@ -467,7 +538,7 @@ func TestCursorPersistenceAuthoritySnapshotAndRejection(t *testing.T) {
 	}
 	joinedPayload, _ := json.Marshal(bridge.PlayerEvent{Player: bridge.Player{Name: "Steve", IdentityMode: "online"}})
 	writeEnv(t, conn1, bridge.Envelope{
-		ProtocolVersion: bridge.Version, Kind: "event", Type: "player.joined",
+		ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "event", Type: "player.joined",
 		MessageID: "ev-1", NodeID: authNode.ID, BootID: "boot-1", Sequence: 1, OccurredAt: time.Now().UTC(), Payload: joinedPayload,
 	})
 	resp1 := readEnv(t, conn1)
@@ -485,17 +556,17 @@ func TestCursorPersistenceAuthoritySnapshotAndRejection(t *testing.T) {
 	conn2, _, _ := connectAndHandshake(t, srv.URL, authNode, "tok-auth", "boot-1")
 	snapPayload, _ := json.Marshal(bridge.OnlineSnapshot{Players: []bridge.Player{{Name: "Steve", IdentityMode: "online"}}})
 	writeEnv(t, conn2, bridge.Envelope{
-		ProtocolVersion: bridge.Version, Kind: "event", Type: "players.snapshot",
+		ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "event", Type: "players.snapshot",
 		MessageID: "ev-snap-1", NodeID: authNode.ID, BootID: "boot-1", Sequence: 1, OccurredAt: time.Now().UTC(), Payload: snapPayload,
 	})
 	ack1 := readEnv(t, conn2)
-	if ack1.Kind != "control" || ack1.Type != "ack" || !strings.Contains(string(ack1.Payload), `"sequence":1`) {
+	if ack1.SBU != bridgeSBUClientTag || ack1.Kind != "control" || ack1.Type != "ack" || !strings.Contains(string(ack1.Payload), `"sequence":1`) {
 		t.Fatalf("expected ack sequence 1, got %+v", ack1)
 	}
 
 	chatPayload, _ := json.Marshal(bridge.Chat{Player: bridge.Player{Name: "Steve", IdentityMode: "online"}, Text: "hi"})
 	writeEnv(t, conn2, bridge.Envelope{
-		ProtocolVersion: bridge.Version, Kind: "event", Type: "chat.message",
+		ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "event", Type: "chat.message",
 		MessageID: "ev-chat-2", NodeID: authNode.ID, BootID: "boot-1", Sequence: 2, OccurredAt: time.Now().UTC(), Payload: chatPayload,
 	})
 	ack2 := readEnv(t, conn2)
@@ -507,7 +578,7 @@ func TestCursorPersistenceAuthoritySnapshotAndRejection(t *testing.T) {
 	rejectNext = true
 	mu.Unlock()
 	writeEnv(t, conn2, bridge.Envelope{
-		ProtocolVersion: bridge.Version, Kind: "event", Type: "player.left",
+		ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "event", Type: "player.left",
 		MessageID: "ev-bad-3", NodeID: authNode.ID, BootID: "boot-1", Sequence: 3, OccurredAt: time.Now().UTC(), Payload: joinedPayload,
 	})
 	rej := readEnv(t, conn2)
@@ -535,7 +606,7 @@ func TestCursorPersistenceAuthoritySnapshotAndRejection(t *testing.T) {
 		t.Fatalf("reconnect welcome = %+v, want ResumeSequence=2 SnapshotRequired=true", w3)
 	}
 	writeEnv(t, conn3, bridge.Envelope{
-		ProtocolVersion: bridge.Version, Kind: "event", Type: "chat.message",
+		ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "event", Type: "chat.message",
 		MessageID: "ev-stale-1", NodeID: authNode.ID, BootID: "boot-1", Sequence: 1, OccurredAt: time.Now().UTC(), Payload: chatPayload,
 	})
 	staleAck := readEnv(t, conn3)
@@ -547,7 +618,7 @@ func TestCursorPersistenceAuthoritySnapshotAndRejection(t *testing.T) {
 	}
 	// Fresh players.snapshot at seq=3 advances cursor to 3.
 	writeEnv(t, conn3, bridge.Envelope{
-		ProtocolVersion: bridge.Version, Kind: "event", Type: "players.snapshot",
+		ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "event", Type: "players.snapshot",
 		MessageID: "ev-snap-3", NodeID: authNode.ID, BootID: "boot-1", Sequence: 3, OccurredAt: time.Now().UTC(), Payload: snapPayload,
 	})
 	ack3 := readEnv(t, conn3)
@@ -571,7 +642,7 @@ func TestCursorPersistenceAuthoritySnapshotAndRejection(t *testing.T) {
 		t.Fatal("non-authority node should have SnapshotRequired=false")
 	}
 	writeEnv(t, connLeaf, bridge.Envelope{
-		ProtocolVersion: bridge.Version, Kind: "event", Type: "chat.message",
+		ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "event", Type: "chat.message",
 		MessageID: "leaf-1", NodeID: leafNode.ID, BootID: "boot-leaf", Sequence: 1, OccurredAt: time.Now().UTC(), Payload: chatPayload,
 	})
 	leafAck := readEnv(t, connLeaf)
@@ -625,10 +696,10 @@ func TestInboundRequestsQueueAndFrameValidation(t *testing.T) {
 	// 1. Invalid request metadata (missing request_id / deadline / timeout_ms out of range) -> INVALID_INPUT without calling HandleGame.
 	badDeadline := time.Now().Add(5 * time.Second)
 	for i, badReq := range []bridge.Envelope{
-		{ProtocolVersion: bridge.Version, Kind: "request", Type: "login.authorize", MessageID: "m1", RequestID: "", NodeID: node.ID, BootID: "boot-req", Sequence: 1, OccurredAt: time.Now().UTC(), Deadline: &badDeadline, TimeoutMS: 1000},
-		{ProtocolVersion: bridge.Version, Kind: "request", Type: "login.authorize", MessageID: "m2", RequestID: "r2", NodeID: node.ID, BootID: "boot-req", Sequence: 2, OccurredAt: time.Now().UTC(), Deadline: nil, TimeoutMS: 1000},
-		{ProtocolVersion: bridge.Version, Kind: "request", Type: "login.authorize", MessageID: "m3", RequestID: "r3", NodeID: node.ID, BootID: "boot-req", Sequence: 3, OccurredAt: time.Now().UTC(), Deadline: &badDeadline, TimeoutMS: 0},
-		{ProtocolVersion: bridge.Version, Kind: "request", Type: "login.authorize", MessageID: "m4", RequestID: "r4", NodeID: node.ID, BootID: "boot-req", Sequence: 4, OccurredAt: time.Now().UTC(), Deadline: &badDeadline, TimeoutMS: 30001},
+		{ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "request", Type: "login.authorize", MessageID: "m1", RequestID: "", NodeID: node.ID, BootID: "boot-req", Sequence: 1, OccurredAt: time.Now().UTC(), Deadline: &badDeadline, TimeoutMS: 1000},
+		{ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "request", Type: "login.authorize", MessageID: "m2", RequestID: "r2", NodeID: node.ID, BootID: "boot-req", Sequence: 2, OccurredAt: time.Now().UTC(), Deadline: nil, TimeoutMS: 1000},
+		{ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "request", Type: "login.authorize", MessageID: "m3", RequestID: "r3", NodeID: node.ID, BootID: "boot-req", Sequence: 3, OccurredAt: time.Now().UTC(), Deadline: &badDeadline, TimeoutMS: 0},
+		{ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "request", Type: "login.authorize", MessageID: "m4", RequestID: "r4", NodeID: node.ID, BootID: "boot-req", Sequence: 4, OccurredAt: time.Now().UTC(), Deadline: &badDeadline, TimeoutMS: 30001},
 	} {
 		writeEnv(t, conn, badReq)
 		resp := readEnv(t, conn)
@@ -641,7 +712,7 @@ func TestInboundRequestsQueueAndFrameValidation(t *testing.T) {
 	seq := uint64(5)
 	expiredDeadline := time.Now().Add(-35 * time.Second)
 	writeEnv(t, conn, bridge.Envelope{
-		ProtocolVersion: bridge.Version, Kind: "request", Type: "login.authorize",
+		ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "request", Type: "login.authorize",
 		MessageID: "m-exp", RequestID: "req-exp", NodeID: node.ID, BootID: "boot-req",
 		Sequence: seq, OccurredAt: time.Now().UTC(), Deadline: &expiredDeadline, TimeoutMS: 5000,
 	})
@@ -657,7 +728,7 @@ func TestInboundRequestsQueueAndFrameValidation(t *testing.T) {
 	seq++
 	skewDeadline := time.Now().Add(-10 * time.Second)
 	writeEnv(t, conn, bridge.Envelope{
-		ProtocolVersion: bridge.Version, Kind: "request", Type: "login.authorize",
+		ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "request", Type: "login.authorize",
 		MessageID: "m-skew", RequestID: "req-skew", NodeID: node.ID, BootID: "boot-req",
 		Sequence: seq, OccurredAt: time.Now().UTC(), Deadline: &skewDeadline, TimeoutMS: 5000,
 	})
@@ -670,7 +741,7 @@ func TestInboundRequestsQueueAndFrameValidation(t *testing.T) {
 	future := time.Now().Add(5 * time.Second)
 	seq++
 	writeEnv(t, conn, bridge.Envelope{
-		ProtocolVersion: bridge.Version, Kind: "request", Type: "login.authorize",
+		ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "request", Type: "login.authorize",
 		MessageID: "m-fault", RequestID: "req-fault", NodeID: node.ID, BootID: "boot-req",
 		Sequence: seq, OccurredAt: time.Now().UTC(), Deadline: &future, TimeoutMS: 5000,
 	})
@@ -681,7 +752,7 @@ func TestInboundRequestsQueueAndFrameValidation(t *testing.T) {
 
 	seq++
 	writeEnv(t, conn, bridge.Envelope{
-		ProtocolVersion: bridge.Version, Kind: "request", Type: "login.authorize",
+		ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "request", Type: "login.authorize",
 		MessageID: "m-int", RequestID: "req-internal", NodeID: node.ID, BootID: "boot-req",
 		Sequence: seq, OccurredAt: time.Now().UTC(), Deadline: &future, TimeoutMS: 5000,
 	})
@@ -692,7 +763,7 @@ func TestInboundRequestsQueueAndFrameValidation(t *testing.T) {
 
 	seq++
 	writeEnv(t, conn, bridge.Envelope{
-		ProtocolVersion: bridge.Version, Kind: "request", Type: "login.authorize",
+		ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "request", Type: "login.authorize",
 		MessageID: "m-to", RequestID: "req-timeout", NodeID: node.ID, BootID: "boot-req",
 		Sequence: seq, OccurredAt: time.Now().UTC(), Deadline: &future, TimeoutMS: 40,
 	})
@@ -710,7 +781,7 @@ func TestInboundRequestsQueueAndFrameValidation(t *testing.T) {
 
 	seq++
 	writeEnv(t, conn, bridge.Envelope{
-		ProtocolVersion: bridge.Version, Kind: "request", Type: "login.authorize",
+		ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "request", Type: "login.authorize",
 		MessageID: "m-block", RequestID: "req-block", NodeID: node.ID, BootID: "boot-req",
 		Sequence: seq, OccurredAt: time.Now().UTC(), Deadline: &future, TimeoutMS: 5000,
 	})
@@ -719,7 +790,7 @@ func TestInboundRequestsQueueAndFrameValidation(t *testing.T) {
 	for i := range 64 {
 		seq++
 		writeEnv(t, conn, bridge.Envelope{
-			ProtocolVersion: bridge.Version, Kind: "request", Type: "login.authorize",
+			ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "request", Type: "login.authorize",
 			MessageID: fmt.Sprintf("m-q-%d", i), RequestID: fmt.Sprintf("r-q-%d", i), NodeID: node.ID, BootID: "boot-req",
 			Sequence: seq, OccurredAt: time.Now().UTC(), Deadline: &future, TimeoutMS: 5000,
 		})
@@ -739,7 +810,7 @@ func TestInboundRequestsQueueAndFrameValidation(t *testing.T) {
 	// 66th message is a request -> must return BUSY without dropping the connection.
 	seq++
 	writeEnv(t, conn, bridge.Envelope{
-		ProtocolVersion: bridge.Version, Kind: "request", Type: "login.authorize",
+		ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "request", Type: "login.authorize",
 		MessageID: "m-busy", RequestID: "req-busy", NodeID: node.ID, BootID: "boot-req",
 		Sequence: seq, OccurredAt: time.Now().UTC(), Deadline: &future, TimeoutMS: 5000,
 	})
@@ -751,7 +822,7 @@ func TestInboundRequestsQueueAndFrameValidation(t *testing.T) {
 	// 67th message is an event while queue is still full -> read() closes session!
 	seq++
 	writeEnv(t, conn, bridge.Envelope{
-		ProtocolVersion: bridge.Version, Kind: "event", Type: "chat.message",
+		ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "event", Type: "chat.message",
 		MessageID: "m-ev-drop", NodeID: node.ID, BootID: "boot-req",
 		Sequence: seq, OccurredAt: time.Now().UTC(), Payload: json.RawMessage(`{}`),
 	})
@@ -768,21 +839,21 @@ func TestInboundRequestsQueueAndFrameValidation(t *testing.T) {
 		{
 			name: "non-monotonic sequence",
 			send: func(c *websocket.Conn) {
-				writeEnv(t, c, bridge.Envelope{ProtocolVersion: bridge.Version, Kind: "event", Type: "chat.message", MessageID: "e1", NodeID: node.ID, BootID: "boot-bad", Sequence: 2, OccurredAt: time.Now().UTC()})
+				writeEnv(t, c, bridge.Envelope{ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "event", Type: "chat.message", MessageID: "e1", NodeID: node.ID, BootID: "boot-bad", Sequence: 2, OccurredAt: time.Now().UTC()})
 				_ = readEnv(t, c) // ack(2)
-				writeEnv(t, c, bridge.Envelope{ProtocolVersion: bridge.Version, Kind: "event", Type: "chat.message", MessageID: "e2", NodeID: node.ID, BootID: "boot-bad", Sequence: 2, OccurredAt: time.Now().UTC()})
+				writeEnv(t, c, bridge.Envelope{ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "event", Type: "chat.message", MessageID: "e2", NodeID: node.ID, BootID: "boot-bad", Sequence: 2, OccurredAt: time.Now().UTC()})
 			},
 		},
 		{
 			name: "mismatched node_id",
 			send: func(c *websocket.Conn) {
-				writeEnv(t, c, bridge.Envelope{ProtocolVersion: bridge.Version, Kind: "event", Type: "chat.message", MessageID: "e1", NodeID: "other", BootID: "boot-bad", Sequence: 1, OccurredAt: time.Now().UTC()})
+				writeEnv(t, c, bridge.Envelope{ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "event", Type: "chat.message", MessageID: "e1", NodeID: "other", BootID: "boot-bad", Sequence: 1, OccurredAt: time.Now().UTC()})
 			},
 		},
 		{
 			name: "control kind after hello",
 			send: func(c *websocket.Conn) {
-				writeEnv(t, c, bridge.Envelope{ProtocolVersion: bridge.Version, Kind: "control", Type: "hello", MessageID: "e1", NodeID: node.ID, BootID: "boot-bad", Sequence: 1, OccurredAt: time.Now().UTC()})
+				writeEnv(t, c, bridge.Envelope{ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "control", Type: "hello", MessageID: "e1", NodeID: node.ID, BootID: "boot-bad", Sequence: 1, OccurredAt: time.Now().UTC()})
 			},
 		},
 		{
@@ -803,6 +874,32 @@ func TestInboundRequestsQueueAndFrameValidation(t *testing.T) {
 			tc.send(c)
 			waitDisconnected(t, h, "lobby:boot-bad")
 			_ = c.CloseNow()
+			waitNodeIdle(t, hub, node.ID)
+		})
+	}
+
+	// 7. Invalid or missing SBU in read() loop closes with StatusPolicyViolation (1008).
+	for _, tc := range []struct {
+		name string
+		sbu  string
+	}{
+		{name: "missing sbu in read loop", sbu: ""},
+		{name: "invalid sbu in read loop", sbu: "invalid_tag"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _, _ := connectAndHandshake(t, srv.URL, node, "tok-lobby", "boot-bad-sbu")
+			writeEnv(t, c, bridge.Envelope{
+				ProtocolVersion: bridge.Version, SBU: tc.sbu, Kind: "event", Type: "chat.message",
+				MessageID: "e-bad-sbu", NodeID: node.ID, BootID: "boot-bad-sbu", Sequence: 1, OccurredAt: time.Now().UTC(),
+			})
+			readCtx, readCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer readCancel()
+			_, _, readErr := c.Read(readCtx)
+			if code := websocket.CloseStatus(readErr); code != websocket.StatusPolicyViolation {
+				t.Fatalf("close status = %d (err=%v), want 1008 PolicyViolation", code, readErr)
+			}
+			_ = c.CloseNow()
+			waitDisconnected(t, h, "lobby:boot-bad-sbu")
 			waitNodeIdle(t, hub, node.ID)
 		})
 	}
@@ -847,11 +944,11 @@ func TestHubRequestOutboundActionsAndOutcomes(t *testing.T) {
 		errCh <- err
 	}()
 	reqEnv := readEnv(t, conn)
-	if reqEnv.Kind != "request" || reqEnv.Type != "chat.send" || reqEnv.Sequence != 2 || reqEnv.IdempotencyKey == "" || reqEnv.IdempotencyKey != reqEnv.RequestID || reqEnv.Deadline == nil || reqEnv.TimeoutMS < 1 || reqEnv.TimeoutMS > 15000 {
+	if reqEnv.Kind != "request" || reqEnv.SBU != bridgeSBUClientTag || reqEnv.Type != "chat.send" || reqEnv.Sequence != 2 || reqEnv.IdempotencyKey == "" || reqEnv.IdempotencyKey != reqEnv.RequestID || reqEnv.Deadline == nil || reqEnv.TimeoutMS < 1 || reqEnv.TimeoutMS > 15000 {
 		t.Fatalf("unexpected outbound request envelope: %+v", reqEnv)
 	}
 	writeEnv(t, conn, bridge.Envelope{
-		ProtocolVersion: bridge.Version, Kind: "response", Type: "chat.send",
+		ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "response", Type: "chat.send",
 		MessageID: nextMsg(), RequestID: reqEnv.RequestID, NodeID: node.ID, BootID: "boot-out",
 		Sequence: clientSeq, OccurredAt: time.Now().UTC(), Payload: json.RawMessage(`{"delivered":true}`),
 	})
@@ -870,7 +967,7 @@ func TestHubRequestOutboundActionsAndOutcomes(t *testing.T) {
 	}()
 	reqKick := readEnv(t, conn)
 	writeEnv(t, conn, bridge.Envelope{
-		ProtocolVersion: bridge.Version, Kind: "response", Type: "player.kick",
+		ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "response", Type: "player.kick",
 		MessageID: nextMsg(), RequestID: reqKick.RequestID, NodeID: node.ID, BootID: "boot-out",
 		Sequence: clientSeq, OccurredAt: time.Now().UTC(), Error: &bridge.Error{Code: "NOT_ONLINE", Message: "player offline"},
 	})
@@ -887,7 +984,7 @@ func TestHubRequestOutboundActionsAndOutcomes(t *testing.T) {
 	}()
 	reqMis := readEnv(t, conn)
 	writeEnv(t, conn, bridge.Envelope{
-		ProtocolVersion: bridge.Version, Kind: "response", Type: "player.kick",
+		ProtocolVersion: bridge.Version, SBU: "sbu-test", Kind: "response", Type: "player.kick",
 		MessageID: nextMsg(), RequestID: reqMis.RequestID, NodeID: node.ID, BootID: "boot-out",
 		Sequence: clientSeq, OccurredAt: time.Now().UTC(), Payload: json.RawMessage(`{}`),
 	})
@@ -963,5 +1060,97 @@ func TestHubRequestOutboundActionsAndOutcomes(t *testing.T) {
 	waitDisconnected(t, h, "survival:boot-out")
 	if err := <-discErr; !fault.Is(err, "RESULT_UNKNOWN") {
 		t.Fatalf("disconnected in-flight Request = %v, want RESULT_UNKNOWN", err)
+	}
+}
+
+func TestBridgeEnvelopeSchemaIncludesSBUAndNewPayloads(t *testing.T) {
+	rawSchema, err := os.ReadFile(filepath.Join("..", "..", "..", "api", "bridge", "v1", "envelope.schema.json"))
+	if err != nil {
+		t.Fatalf("read envelope.schema.json: %v", err)
+	}
+	compiler := jsonschema.NewCompiler()
+	if err := compiler.AddResource("envelope.schema.json", strings.NewReader(string(rawSchema))); err != nil {
+		t.Fatalf("add schema resource: %v", err)
+	}
+	schema, err := compiler.Compile("envelope.schema.json")
+	if err != nil {
+		t.Fatalf("compile envelope.schema.json: %v", err)
+	}
+
+	deadline := time.Now().UTC().Add(5 * time.Second)
+	mustRaw := func(v any) json.RawMessage {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	validate := func(v any) error {
+		b := mustRaw(v)
+		var decoded any
+		if err := json.Unmarshal(b, &decoded); err != nil {
+			return err
+		}
+		return schema.Validate(decoded)
+	}
+
+	player := bridge.Player{Name: "Steve", IdentityMode: "offline"}
+	validEnvelopes := []bridge.Envelope{
+		{
+			ProtocolVersion: bridge.Version, SBU: "sbu-bridge-v1", Kind: "request", Type: "password.reset",
+			MessageID: "m1", RequestID: "r1", NodeID: "n1", BootID: "b1", Sequence: 1,
+			OccurredAt: time.Now().UTC(), Deadline: &deadline, TimeoutMS: 5000,
+			Payload: mustRaw(bridge.PasswordResetRequest{Player: player, TemporaryPassword: "temp1234", RequireForceChange: true, Reason: "forgot", ActorID: "qq:1"}),
+		},
+		{
+			ProtocolVersion: bridge.Version, SBU: "sbu-paper", Kind: "response", Type: "password.reset",
+			MessageID: "m2", RequestID: "r1", NodeID: "n1", BootID: "b1", Sequence: 2,
+			OccurredAt: time.Now().UTC(),
+			Payload:    mustRaw(bridge.PasswordOperationResult{Player: player, Accepted: true, Plugin: "AuthMe", ForceChangeApplied: true}),
+		},
+		{
+			ProtocolVersion: bridge.Version, SBU: "sbu-bridge-v1", Kind: "request", Type: "password.change",
+			MessageID: "m3", RequestID: "r2", NodeID: "n1", BootID: "b1", Sequence: 3,
+			OccurredAt: time.Now().UTC(), Deadline: &deadline, TimeoutMS: 5000,
+			Payload: mustRaw(bridge.PasswordChangeRequest{Player: player, NewPassword: "newpass123", ActorID: "qq:1"}),
+		},
+		{
+			ProtocolVersion: bridge.Version, SBU: "sbu-bridge-v1", Kind: "request", Type: "permission.check",
+			MessageID: "m4", RequestID: "r3", NodeID: "n1", BootID: "b1", Sequence: 4,
+			OccurredAt: time.Now().UTC(), Deadline: &deadline, TimeoutMS: 5000,
+			Payload: mustRaw(bridge.PermissionCheckRequest{Player: player, Permission: "sbu.admin"}),
+		},
+		{
+			ProtocolVersion: bridge.Version, SBU: "sbu-paper", Kind: "response", Type: "permission.check",
+			MessageID: "m5", RequestID: "r3", NodeID: "n1", BootID: "b1", Sequence: 5,
+			OccurredAt: time.Now().UTC(),
+			Payload:    mustRaw(bridge.PermissionCheckResult{Player: player, Permission: "sbu.admin", Allowed: true, Source: "LuckPerms"}),
+		},
+		{
+			ProtocolVersion: bridge.Version, SBU: "sbu-bridge-v1", Kind: "request", Type: "placeholder.resolve",
+			MessageID: "m6", RequestID: "r4", NodeID: "n1", BootID: "b1", Sequence: 6,
+			OccurredAt: time.Now().UTC(), Deadline: &deadline, TimeoutMS: 5000,
+			Payload: mustRaw(bridge.PlaceholderResolveRequest{Player: player, Text: "%player_name%"}),
+		},
+		{
+			ProtocolVersion: bridge.Version, SBU: "sbu-paper", Kind: "response", Type: "placeholder.resolve",
+			MessageID: "m7", RequestID: "r4", NodeID: "n1", BootID: "b1", Sequence: 7,
+			OccurredAt: time.Now().UTC(),
+			Payload:    mustRaw(bridge.PlaceholderResolveResult{Player: player, Text: "%player_name%", Result: "Steve"}),
+		},
+	}
+	for i, env := range validEnvelopes {
+		if err := validate(env); err != nil {
+			t.Fatalf("valid envelope %d (%s/%s) failed schema: %v", i, env.Kind, env.Type, err)
+		}
+	}
+
+	// Missing or invalid sbu must fail schema validation.
+	for _, badSBU := range []string{"", "bad", "sbu_", "sbu-"} {
+		bad := validEnvelopes[0]
+		bad.SBU = badSBU
+		if err := validate(bad); err == nil {
+			t.Fatalf("expected schema validation failure for sbu=%q", badSBU)
+		}
 	}
 }

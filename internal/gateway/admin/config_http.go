@@ -41,9 +41,18 @@ func (h *Handler) saveConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, fault.New("INVALID_CONFIG", err.Error()))
 		return
 	}
-	if !config.IsLoopbackListen(cfg.HTTP.Listen) && h.engine.IsDefaultAdminToken() {
-		writeError(w, fault.New("INSECURE_DEFAULT_TOKEN", "开放非本机（公网）监听前，请先修改默认管理 Token（admin123）"))
-		return
+	if !config.IsLoopbackListen(cfg.HTTP.Listen) {
+		if !h.engine.HasCustomAdminToken() {
+			writeError(w, fault.New("INSECURE_DEFAULT_TOKEN", "开放非本机（公网）监听前，请先修改默认管理 Token（admin123）"))
+			return
+		}
+		if cfg.HTTP.AdminToken != h.engine.Config.HTTP.AdminToken {
+			tok, secretErr := config.AdminSecret(h.engine.Dir, cfg.HTTP.AdminToken)
+			if secretErr != nil || !config.HasCustomAdminToken(tok) {
+				writeError(w, fault.New("INSECURE_DEFAULT_TOKEN", "目标 http.admin_token 引用的凭据为空或仍为默认值 admin123"))
+				return
+			}
+		}
 	}
 	doc, err := h.engine.ConfigStore.Save(body.Text, revision)
 	if err != nil {
@@ -92,7 +101,7 @@ func (h *Handler) createSecret(w http.ResponseWriter, r *http.Request) {
 		value = securefs.ID() + securefs.ID()
 	}
 	minLen := 32
-	if strings.HasSuffix(body.Name, ".dsn") {
+	if strings.HasSuffix(body.Name, ".dsn") || strings.HasSuffix(body.Name, ".smtp") || strings.HasPrefix(body.Name, "smtp.") {
 		minLen = 8
 	}
 	if len(value) < minLen || len(value) > 4096 || strings.ContainsAny(value, "\r\n\x00") {

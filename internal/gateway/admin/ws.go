@@ -8,12 +8,17 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ShitBot-Team/ShitBotUltra/internal/config"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/events"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/fault"
 	"github.com/coder/websocket"
 )
 
 func (h *Handler) streamWebSocket(w http.ResponseWriter, r *http.Request) {
+	if !config.ValidSBUClient(extractAdminSBUClient(r)) {
+		writeError(w, fault.New("INVALID_REQUEST", "请求缺少合法的 sbu 标识校验字段"))
+		return
+	}
 	after := uint64(0)
 	rawAfter := r.URL.Query().Get("after")
 	if rawAfter == "" {

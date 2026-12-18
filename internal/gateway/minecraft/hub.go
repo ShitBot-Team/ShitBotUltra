@@ -22,7 +22,10 @@ import (
 	"github.com/coder/websocket"
 )
 
-const maxMessage = 3 << 20
+const (
+	maxMessage         = 3 << 20
+	bridgeSBUClientTag = "sbu-bridge-v1"
+)
 
 type Handler interface {
 	HandleGame(context.Context, config.Node, bridge.Envelope) (any, error)
@@ -84,9 +87,29 @@ func New(ctx context.Context, db storage.Database, nodes []config.Node, tokens m
 	return h
 }
 
+func extractHubSBUClient(r *http.Request) string {
+	if vals := r.Header.Values("X-SBU-Client"); len(vals) > 0 {
+		if len(vals) != 1 {
+			return ""
+		}
+		return vals[0]
+	}
+	if vals := r.Header.Values("sbu"); len(vals) > 0 {
+		if len(vals) != 1 {
+			return ""
+		}
+		return vals[0]
+	}
+	return ""
+}
+
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet || r.Header.Get("Origin") != "" {
 		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if !config.ValidSBUClient(extractHubSBUClient(r)) {
+		http.Error(w, "invalid or missing sbu client header", http.StatusBadRequest)
 		return
 	}
 	node, ok := h.nodes[r.Header.Get("X-SBU-Node-ID")]
@@ -124,7 +147,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var first bridge.Envelope
 	var hello bridge.Hello
-	if json.Unmarshal(data, &first) != nil || json.Unmarshal(first.Payload, &hello) != nil || first.ProtocolVersion != bridge.Version || first.Kind != "control" || first.Type != "hello" || first.NodeID != node.ID || first.BootID != hello.BootID || hello.ProtocolVersion != bridge.Version || hello.NodeID != node.ID || hello.NetworkID != node.NetworkID || hello.ServerID != node.ServerID || !adapter.ValidID(hello.BootID) || len(hello.Capabilities) > 64 {
+	if json.Unmarshal(data, &first) != nil || !config.ValidSBUClient(first.SBU) || json.Unmarshal(first.Payload, &hello) != nil || first.ProtocolVersion != bridge.Version || first.Kind != "control" || first.Type != "hello" || first.NodeID != node.ID || first.BootID != hello.BootID || hello.ProtocolVersion != bridge.Version || hello.NodeID != node.ID || hello.NetworkID != node.NetworkID || hello.ServerID != node.ServerID || !adapter.ValidID(hello.BootID) || len(hello.Capabilities) > 64 {
 		_ = conn.Close(websocket.StatusPolicyViolation, "invalid handshake")
 		return
 	}
@@ -183,13 +206,16 @@ func (s *session) write(ctx context.Context, kind, typ, requestID string, payloa
 	if err != nil {
 		return err
 	}
-	e := bridge.Envelope{ProtocolVersion: bridge.Version, Kind: kind, Type: typ, MessageID: securefs.ID(), RequestID: requestID, NodeID: s.node.ID, BootID: s.hello.BootID, OccurredAt: time.Now().UTC(), Payload: data, Error: remoteErr}
+	e := bridge.Envelope{ProtocolVersion: bridge.Version, SBU: bridgeSBUClientTag, Kind: kind, Type: typ, MessageID: securefs.ID(), RequestID: requestID, NodeID: s.node.ID, BootID: s.hello.BootID, OccurredAt: time.Now().UTC(), Payload: data, Error: remoteErr}
 	return s.writeEnvelope(ctx, e)
 }
 
 func (s *session) writeEnvelope(ctx context.Context, e bridge.Envelope) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if e.SBU == "" {
+		e.SBU = bridgeSBUClientTag
+	}
 	e.Sequence = s.sequence.Add(1)
 	if e.Sequence > bridge.MaxSequence {
 		return fault.New("SESSION_EXPIRED", "连接序号已耗尽")
@@ -217,7 +243,14 @@ func (s *session) read() {
 			return
 		}
 		var e bridge.Envelope
-		if json.Unmarshal(data, &e) != nil || e.ProtocolVersion != bridge.Version || e.NodeID != s.node.ID || e.BootID != s.hello.BootID || !adapter.ValidID(e.MessageID) || !adapter.ValidID(e.Type) || len(e.Type) > 128 || e.OccurredAt.IsZero() || e.Sequence == 0 || e.Sequence > bridge.MaxSequence || e.Sequence <= last {
+		if json.Unmarshal(data, &e) != nil {
+			return
+		}
+		if !config.ValidSBUClient(e.SBU) {
+			_ = s.conn.Close(websocket.StatusPolicyViolation, "invalid sbu")
+			return
+		}
+		if e.ProtocolVersion != bridge.Version || e.NodeID != s.node.ID || e.BootID != s.hello.BootID || !adapter.ValidID(e.MessageID) || !adapter.ValidID(e.Type) || len(e.Type) > 128 || e.OccurredAt.IsZero() || e.Sequence == 0 || e.Sequence > bridge.MaxSequence || e.Sequence <= last {
 			return
 		}
 		last = e.Sequence
@@ -425,7 +458,7 @@ func (h *Hub) Request(ctx context.Context, nodeID, capability string, payload an
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.pending, id); s.mu.Unlock() }()
 	deadline, _ := ctx.Deadline()
-	e := bridge.Envelope{ProtocolVersion: bridge.Version, Kind: "request", Type: capability, MessageID: securefs.ID(), RequestID: id, NodeID: nodeID, BootID: s.hello.BootID, OccurredAt: time.Now().UTC(), Deadline: &deadline, TimeoutMS: max(1, time.Until(deadline).Milliseconds()), IdempotencyKey: id, Payload: data}
+	e := bridge.Envelope{ProtocolVersion: bridge.Version, SBU: bridgeSBUClientTag, Kind: "request", Type: capability, MessageID: securefs.ID(), RequestID: id, NodeID: nodeID, BootID: s.hello.BootID, OccurredAt: time.Now().UTC(), Deadline: &deadline, TimeoutMS: max(1, time.Until(deadline).Milliseconds()), IdempotencyKey: id, Payload: data}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}

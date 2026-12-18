@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ShitBot-Team/ShitBotUltra/internal/config"
+	"github.com/ShitBot-Team/ShitBotUltra/internal/fault"
 )
 
 func apiRequest(t *testing.T, method, url, token string, body any, headers ...[2]string) (*http.Response, []byte) {
@@ -30,6 +31,7 @@ func apiRequest(t *testing.T, method, url, token string, body any, headers ...[2
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Header.Set("X-SBU-Client", "sbu-test")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -37,7 +39,11 @@ func apiRequest(t *testing.T, method, url, token string, body any, headers ...[2
 		req.Header.Set("Content-Type", "application/json")
 	}
 	for _, h := range headers {
-		req.Header.Set(h[0], h[1])
+		if h[1] == "" {
+			req.Header.Del(h[0])
+		} else {
+			req.Header.Set(h[0], h[1])
+		}
 	}
 	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
 	if err != nil {
@@ -81,12 +87,24 @@ func TestRuntimeAdminTokenPolicyAndPublicListenerGuard(t *testing.T) {
 		t.Fatalf("WaitReady failed: %v", err)
 	}
 	status := rt.Status()
-	if !status.DefaultAdminToken || status.PublicListener {
-		t.Fatalf("expected default_admin_token=true and public_listener=false, got %+v", status)
+	if !status.DefaultAdminToken || status.HasCustomAdminToken || status.PublicListener {
+		t.Fatalf("expected default_admin_token=true, has_custom_admin_token=false, public_listener=false, got %+v", status)
+	}
+
+	// Missing X-SBU-Client fails with 400 INVALID_REQUEST even on loopback with valid token.
+	resp, sbuErrBody := apiRequest(t, http.MethodGet, status.URL+"/api/v1/status", config.DefaultAdminToken, nil, [2]string{"X-SBU-Client", ""})
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(sbuErrBody), "INVALID_REQUEST") {
+		t.Fatalf("expected 400 INVALID_REQUEST without X-SBU-Client, got %d body=%s", resp.StatusCode, string(sbuErrBody))
+	}
+
+	// Loopback request with X-SBU-Client and NO token succeeds (200 OK).
+	resp, _ = apiRequest(t, http.MethodGet, status.URL+"/api/v1/status", "", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on loopback without token, got %d", resp.StatusCode)
 	}
 
 	// Authenticate using initial default token admin123.
-	resp, _ := apiRequest(t, http.MethodGet, status.URL+"/api/v1/status", config.DefaultAdminToken, nil)
+	resp, _ = apiRequest(t, http.MethodGet, status.URL+"/api/v1/status", config.DefaultAdminToken, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 with admin123, got %d", resp.StatusCode)
 	}
@@ -144,8 +162,8 @@ func TestRuntimeAdminTokenPolicyAndPublicListenerGuard(t *testing.T) {
 	if err := json.Unmarshal(statusBody, &refreshed); err != nil {
 		t.Fatal(err)
 	}
-	if refreshed.DefaultAdminToken {
-		t.Fatal("expected default_admin_token to be false after rotation")
+	if refreshed.DefaultAdminToken || !refreshed.HasCustomAdminToken {
+		t.Fatalf("expected default_admin_token=false and has_custom_admin_token=true after rotation, got %+v", refreshed)
 	}
 
 	// Verify secrets/admin.token on disk holds rotated credential.
@@ -201,6 +219,103 @@ func TestRuntimePortOverride(t *testing.T) {
 	rawCfg, err := os.ReadFile(filepath.Join(dir, "config.yaml"))
 	if err != nil || !strings.Contains(string(rawCfg), "127.0.0.1:17880") {
 		t.Fatalf("expected config.yaml on disk to remain unchanged with default listen, got err=%v", err)
+	}
+
+	cancel()
+	if err := <-runDone; err != nil {
+		t.Fatalf("Runtime exited with error: %v", err)
+	}
+}
+
+func TestRuntimeRefusesNonLoopbackWithDefaultOrEmptyToken(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		secretValue string
+	}{
+		{name: "default_admin123", secretValue: config.DefaultAdminToken},
+		{name: "empty_token", secretValue: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			store, cfg, err := config.Open(dir)
+			if err != nil {
+				t.Fatalf("config.Open failed: %v", err)
+			}
+			doc, err := store.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			publicText := strings.Replace(doc.Text, cfg.HTTP.Listen, "0.0.0.0:17880", 1)
+			publicText = strings.Replace(publicText, "allowed_hosts: []", "allowed_hosts:\n    - 127.0.0.1:17880", 1)
+			publicText = strings.Replace(publicText, "allow_insecure_remote: false", "allow_insecure_remote: true", 1)
+			if _, err := store.Save(publicText, doc.Revision); err != nil {
+				t.Fatalf("store.Save failed: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "secrets", "admin.token"), []byte(tc.secretValue+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			webuiEnabled := false
+			rt, err := New(Options{ConfigDir: dir, Version: "test-1.0", WebUI: &webuiEnabled})
+			if err != nil {
+				t.Fatalf("runtime.New failed: %v", err)
+			}
+			runErr := rt.Run(context.Background())
+			if runErr == nil || !fault.Is(runErr, "INSECURE_DEFAULT_TOKEN") {
+				t.Fatalf("expected INSECURE_DEFAULT_TOKEN error on Run with non-loopback listen and %s, got %v", tc.name, runErr)
+			}
+		})
+	}
+
+	// Non-loopback listen boots cleanly once a custom admin token is set (and still allows local 127.0.0.1 access).
+	probe, err := net.Listen("tcp", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := probe.Addr().(*net.TCPAddr).Port
+	_ = probe.Close()
+
+	dir := t.TempDir()
+	store, cfg, err := config.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := store.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicText := strings.Replace(doc.Text, cfg.HTTP.Listen, fmt.Sprintf("0.0.0.0:%d", port), 1)
+	publicText = strings.Replace(publicText, "allowed_hosts: []", fmt.Sprintf("allowed_hosts:\n    - 127.0.0.1:%d", port), 1)
+	publicText = strings.Replace(publicText, "allow_insecure_remote: false", "allow_insecure_remote: true", 1)
+	if _, err := store.Save(publicText, doc.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.WriteAdminSecret(dir, cfg.HTTP.AdminToken, "strong-public-boot-token-2026"); err != nil {
+		t.Fatal(err)
+	}
+
+	webuiEnabled := false
+	rt, err := New(Options{ConfigDir: dir, Version: "test-1.0", WebUI: &webuiEnabled})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runDone := make(chan error, 1)
+	go func() { runDone <- rt.Run(ctx) }()
+	waitCtx, waitCancel := context.WithTimeout(ctx, 10*time.Second)
+	defer waitCancel()
+	if err := rt.WaitReady(waitCtx); err != nil {
+		t.Fatalf("WaitReady failed for public listener with custom token: %v", err)
+	}
+	st := rt.Status()
+	if !st.PublicListener || !st.HasCustomAdminToken || st.DefaultAdminToken {
+		t.Fatalf("unexpected public runtime status: %+v", st)
+	}
+	localURL := fmt.Sprintf("http://127.0.0.1:%d/api/v1/status", port)
+	resp, _ := apiRequest(t, http.MethodGet, localURL, "", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on local 127.0.0.1 against 0.0.0.0 listener, got %d", resp.StatusCode)
 	}
 
 	cancel()

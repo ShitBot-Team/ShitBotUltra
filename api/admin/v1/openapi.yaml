@@ -2,9 +2,7 @@ openapi: 3.1.0
 info:
   title: ShitBotUltra Core Management API
   version: 1.0.0
-  description: Bearer authentication applies to every API route, including loopback. Host must be allowed; browser
-    Origin must match the listener scheme and Host. JSON bodies are limited to 3 MiB. Raw ZIP and SQLite uploads
-    have separate limits. See docs/runtime.md and docs/implementation-status.md.
+  description: All API routes validate X-SBU-Client (or sbu) request identification first before auth. Loopback requests without Authorization are allowed directly; non-loopback requests require Bearer authentication and a custom non-default admin token. Host must be allowed; browser Origin must match the listener scheme and Host. JSON bodies are limited to 3 MiB. Raw ZIP and SQLite uploads have separate limits. See docs/runtime.md and docs/implementation-status.md.
 servers:
 - url: /api/v1
 security:
@@ -606,6 +604,8 @@ paths:
                   - tps.read
                   - permission.check
                   - placeholder.resolve
+                  - password.reset
+                  - password.change
                 payload:
                   type: object
       responses:
@@ -1406,6 +1406,88 @@ paths:
                   type: string
                   pattern: ^[a-f0-9]{64}$
               additionalProperties: false
+  /updates/changelog:
+    get:
+      operationId: getUpdateChangelog
+      parameters:
+      - name: from
+        in: query
+        schema:
+          type: string
+      - name: to
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Aggregated release changelog entries between from (exclusive) and to (inclusive)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpdateChangelogResponse'
+        default:
+          $ref: '#/components/responses/Error'
+  /http/network-access:
+    get:
+      operationId: getNetworkAccess
+      responses:
+        '200':
+          description: Current HTTP listen mode and token readiness
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NetworkAccessResponse'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      operationId: updateNetworkAccess
+      responses:
+        '200':
+          description: Updated HTTP listen mode (requires custom non-default admin token for lan/public)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NetworkAccessResponse'
+        default:
+          $ref: '#/components/responses/Error'
+  /password-resets:
+    get:
+      operationId: listPasswordResets
+      responses:
+        '200':
+          $ref: '#/components/responses/Object'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: triggerPasswordReset
+      responses:
+        '200':
+          $ref: '#/components/responses/Object'
+        default:
+          $ref: '#/components/responses/Error'
+  /password-resets/test-smtp:
+    post:
+      operationId: testPasswordResetSMTP
+      responses:
+        '200':
+          $ref: '#/components/responses/Object'
+        default:
+          $ref: '#/components/responses/Error'
+  /password-resets/emails:
+    get:
+      operationId: listPasswordResetEmails
+      responses:
+        '200':
+          $ref: '#/components/responses/Object'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      operationId: setPasswordResetEmail
+      responses:
+        '200':
+          $ref: '#/components/responses/Object'
+        default:
+          $ref: '#/components/responses/Error'
 components:
   securitySchemes:
     bearerAuth:
@@ -1616,6 +1698,8 @@ components:
         webui_enabled:
           type: boolean
         default_admin_token:
+          type: boolean
+        has_custom_admin_token:
           type: boolean
         public_listener:
           type: boolean
@@ -2452,6 +2536,74 @@ components:
           type: string
         available:
           type: boolean
+        changelog:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReleaseNoteEntry'
+    ReleaseNoteEntry:
+      type: object
+      required:
+      - version
+      - url
+      - notes
+      properties:
+        version:
+          type: string
+        name:
+          type: string
+        url:
+          type: string
+          format: uri
+        notes:
+          type: string
+        published_at:
+          type: string
+          format: date-time
+    UpdateChangelogResponse:
+      type: object
+      required:
+      - repository
+      - from_version
+      - to_version
+      - items
+      properties:
+        repository:
+          type: string
+        from_version:
+          type: string
+        to_version:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReleaseNoteEntry'
+    NetworkAccessResponse:
+      type: object
+      required:
+      - listen
+      - mode
+      - allowed_hosts
+      - allow_insecure_remote
+      - tls_configured
+      - has_custom_admin_token
+      - restart_required
+      properties:
+        listen:
+          type: string
+        mode:
+          enum: [loopback, lan, public]
+        allowed_hosts:
+          type: array
+          items:
+            type: string
+        allow_insecure_remote:
+          type: boolean
+        tls_configured:
+          type: boolean
+        has_custom_admin_token:
+          type: boolean
+        restart_required:
+          type: boolean
     UpdateState:
       type: object
       required:
@@ -2666,6 +2818,8 @@ components:
             - tps.read
             - permission.check
             - placeholder.resolve
+            - password.reset
+            - password.change
         since:
           type: string
           format: date-time
@@ -2799,6 +2953,8 @@ components:
             - tps.read
             - permission.check
             - placeholder.resolve
+            - password.reset
+            - password.change
     ConversationConfig:
       type: object
       additionalProperties: false
@@ -3149,6 +3305,8 @@ components:
           $ref: '#/components/schemas/BindingConfig'
         rendering:
           $ref: '#/components/schemas/RenderingConfig'
+        password_reset:
+          type: object
       minProperties: 1
     Configuration:
       type: object
@@ -3209,6 +3367,8 @@ components:
           $ref: '#/components/schemas/BindingConfig'
         rendering:
           $ref: '#/components/schemas/RenderingConfig'
+        password_reset:
+          type: object
         config_version:
           const: 1
         webui:

@@ -15,6 +15,7 @@ import (
 	"github.com/ShitBot-Team/ShitBotUltra/internal/config"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/fault"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/forwarding"
+	"github.com/ShitBot-Team/ShitBotUltra/internal/passwordreset"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/storage"
 	"github.com/ShitBot-Team/ShitBotUltra/sdk/adapter"
 	sdkextension "github.com/ShitBot-Team/ShitBotUltra/sdk/extension"
@@ -313,6 +314,7 @@ func (e *Engine) broadcastBotChat(ctx context.Context, event adapter.Event, rout
 
 func (e *Engine) botCommand(ctx context.Context, event adapter.Event, route config.Route, text string) {
 	ctx = context.WithValue(ctx, botReplyContextKey{}, botReplyContext{routeID: route.ID, messageID: event.ReplyID()})
+	ctx = context.WithValue(ctx, preferredConnectionKey{}, event.ConnectionID)
 	reply := func(text string) { e.reply(ctx, route, event.ReplyID(), adapter.Text(text)) }
 	args, err := command.Split(strings.TrimPrefix(text, "/"))
 	if err != nil || len(args) == 0 {
@@ -327,7 +329,13 @@ func (e *Engine) botCommand(ctx context.Context, event adapter.Event, route conf
 	}
 	switch args[0] {
 	case "help":
-		reply("/bind \"玩家名\" 验证码\n/unbind \"玩家名\"\n/bindings\n/online\n/profile [\"玩家名\"]\n/inventory [\"玩家名\"]\n/tps（Minecraft 服务器 TPS）")
+		reply("/bind \"玩家名\" 验证码\n/unbind \"玩家名\"\n/bindings\n/online\n/profile [\"玩家名\"]\n/inventory [\"玩家名\"]\n/tps（Minecraft 服务器 TPS）\n/resetpassword [\"玩家名\"]（重置游戏登录密码）\n/changepassword [\"玩家名\"] 新密码（修改游戏登录密码）\n/setemail 邮箱（设置密码找回邮箱）")
+	case "resetpassword", "重置密码":
+		e.handleBotPasswordReset(ctx, event, route, network, args[1:], reply, fail)
+	case "changepassword", "改密", "修改密码":
+		e.handleBotPasswordChange(ctx, event, route, network, args[1:], reply, fail)
+	case "setemail", "绑定邮箱":
+		e.handleBotSetEmail(ctx, event, network, args[1:], reply, fail)
 	case "bind":
 		if len(args) != 3 {
 			reply("用法：/bind \"玩家名\" 验证码")
@@ -463,4 +471,179 @@ func (e *Engine) memberLeft(ctx context.Context, event adapter.Event, routes []c
 			}
 		}
 	}
+}
+
+func (e *Engine) resolveOwnedPlayerBinding(ctx context.Context, network string, actor adapter.Identity, playerName string) (binding.Record, error) {
+	if playerName != "" {
+		record, err := e.Bindings.Find(ctx, network, playerName)
+		if err != nil {
+			return binding.Record{}, err
+		}
+		if record.Owner == nil || *record.Owner != actor {
+			return binding.Record{}, fault.New("FORBIDDEN", "只能操作本人绑定的游戏账号")
+		}
+		return record, nil
+	}
+	records, err := e.Bindings.List(ctx, network, &actor, 2, 0)
+	if err != nil {
+		return binding.Record{}, err
+	}
+	if len(records) == 0 {
+		return binding.Record{}, fault.New("NOT_FOUND", "你尚未在当前服务器群组绑定任何玩家")
+	}
+	if len(records) > 1 {
+		return binding.Record{}, fault.New("INVALID_INPUT", "当前账号绑定了多个玩家，请在指令中指定玩家名")
+	}
+	return records[0], nil
+}
+
+func (e *Engine) handleBotPasswordReset(ctx context.Context, event adapter.Event, route config.Route, network string, args []string, reply func(string), fail func(error)) {
+	if len(args) > 1 {
+		reply("用法：/resetpassword [\"玩家名\"]")
+		return
+	}
+	if e.PasswordReset == nil {
+		reply("密码重置服务尚未就绪。")
+		return
+	}
+	playerName := ""
+	if len(args) == 1 {
+		playerName = args[0]
+	}
+	record, err := e.resolveOwnedPlayerBinding(ctx, network, event.Sender.Identity, playerName)
+	if err != nil {
+		fail(err)
+		return
+	}
+	deliveryMode := ""
+	if event.Conversation.Kind == "private" && strings.EqualFold(strings.TrimSpace(e.Config.PasswordReset.DeliveryMode), "reply") {
+		deliveryMode = "reply"
+	}
+	outcome, err := e.PasswordReset.ResetPassword(ctx, passwordreset.ResetInput{
+		NetworkID:    network,
+		Player:       record.Player,
+		Actor:        event.Sender.Identity,
+		DeliveryMode: deliveryMode,
+		Reason:       "bot_reset",
+	})
+	if err != nil {
+		fail(err)
+		return
+	}
+	e.Events.Publish("password.reset", map[string]any{
+		"network_id":  network,
+		"node_id":     outcome.NodeID,
+		"player_name": outcome.PlayerName,
+		"delivered":   outcome.DeliveredVia,
+	})
+	if outcome.GeneratedPassword != "" && (event.Conversation.Kind == "private" || outcome.DeliveryMode == "reply") {
+		hint := "请尽快登录游戏修改密码，切勿泄露给他人。"
+		if outcome.RequireForceChange {
+			hint = "下次登录游戏时将被要求强制修改密码。"
+		}
+		reply(fmt.Sprintf("已为 %s 重置密码。\n新临时密码：%s\n%s", outcome.PlayerName, outcome.GeneratedPassword, hint))
+		return
+	}
+	viaText := formatDeliveryLabels(outcome.DeliveredVia)
+	msg := fmt.Sprintf("已为 %s 重置游戏密码，新临时密码已通过 %s 发送，请查收。", outcome.PlayerName, viaText)
+	if outcome.RequireForceChange {
+		msg += " 下次登录游戏需先修改密码。"
+	}
+	if len(outcome.Warnings) > 0 {
+		msg += "（提示：" + strings.Join(outcome.Warnings, "；") + "）"
+	}
+	reply(msg)
+}
+
+func (e *Engine) handleBotPasswordChange(ctx context.Context, event adapter.Event, route config.Route, network string, args []string, reply func(string), fail func(error)) {
+	var playerName, newPassword string
+	switch len(args) {
+	case 1:
+		newPassword = args[0]
+	case 2:
+		playerName = args[0]
+		newPassword = args[1]
+	default:
+		reply("用法：/changepassword [\"玩家名\"] 新密码（建议私聊机器人执行）")
+		return
+	}
+	if e.PasswordReset == nil {
+		reply("密码修改服务尚未就绪。")
+		return
+	}
+	if event.Conversation.Kind != "private" {
+		reply("为防止密码在群聊中泄露，请私聊机器人使用 /changepassword，或使用 /resetpassword 通过邮箱/私信接收临时密码。")
+		return
+	}
+	record, err := e.resolveOwnedPlayerBinding(ctx, network, event.Sender.Identity, playerName)
+	if err != nil {
+		fail(err)
+		return
+	}
+	outcome, err := e.PasswordReset.ChangePassword(ctx, passwordreset.ChangeInput{
+		NetworkID:    network,
+		Player:       record.Player,
+		Actor:        event.Sender.Identity,
+		NewPassword:  newPassword,
+		DeliveryMode: "reply",
+	})
+	if err != nil {
+		fail(err)
+		return
+	}
+	e.Events.Publish("password.changed", map[string]any{
+		"network_id":  network,
+		"node_id":     outcome.NodeID,
+		"player_name": outcome.PlayerName,
+	})
+	reply(fmt.Sprintf("已为 %s 修改游戏密码。如非本人操作请及时联系管理员。", outcome.PlayerName))
+}
+
+func (e *Engine) handleBotSetEmail(ctx context.Context, event adapter.Event, network string, args []string, reply func(string), fail func(error)) {
+	if len(args) != 1 && len(args) != 2 {
+		reply("用法：/setemail [\"玩家名\"] 邮箱地址")
+		return
+	}
+	if e.PasswordReset == nil {
+		reply("邮箱配置服务尚未就绪。")
+		return
+	}
+	playerName := ""
+	email := args[0]
+	if len(args) == 2 {
+		playerName = args[0]
+		email = args[1]
+	}
+	record, err := e.resolveOwnedPlayerBinding(ctx, network, event.Sender.Identity, playerName)
+	if err != nil {
+		fail(err)
+		return
+	}
+	if err := e.PasswordReset.SetEmail(ctx, network, record.Player.Name, email); err != nil {
+		fail(err)
+		return
+	}
+	reply(fmt.Sprintf("已为 %s 设置找回邮箱。", record.Player.Name))
+}
+
+func formatDeliveryLabels(channels []string) string {
+	labels := make([]string, 0, len(channels))
+	for _, ch := range channels {
+		switch ch {
+		case "email":
+			labels = append(labels, "邮件")
+		case "private_message":
+			labels = append(labels, "私信")
+		case "reply":
+			labels = append(labels, "当前会话")
+		case "admin":
+			labels = append(labels, "管理端")
+		default:
+			labels = append(labels, ch)
+		}
+	}
+	if len(labels) == 0 {
+		return "默认通道"
+	}
+	return strings.Join(labels, "、")
 }

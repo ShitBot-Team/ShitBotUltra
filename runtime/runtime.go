@@ -18,6 +18,7 @@ import (
 	bridge "github.com/ShitBot-Team/ShitBotUltra/api/bridge/v1"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/bootstrap"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/config"
+	"github.com/ShitBot-Team/ShitBotUltra/internal/fault"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/gateway/admin"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/instance"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/securefs"
@@ -155,6 +156,12 @@ func (r *Runtime) Run(parent context.Context) (runErr error) {
 		}
 		cfg.HTTP.Listen = net.JoinHostPort(host, strconv.Itoa(r.options.Port))
 	}
+	if !config.IsLoopbackListen(cfg.HTTP.Listen) {
+		adminToken, secretErr := config.AdminSecret(dir, cfg.HTTP.AdminToken)
+		if secretErr != nil || !config.HasCustomAdminToken(adminToken) {
+			return fault.New("INSECURE_DEFAULT_TOKEN", "非本机监听禁止使用默认或空管理员 Token，请先设置自定义管理员 Token")
+		}
+	}
 	var tlsConfig *tls.Config
 	if cfg.HTTP.TLSCert != "" {
 		cert, err := tls.LoadX509KeyPair(config.ResolvePath(dir, cfg.HTTP.TLSCert), config.ResolvePath(dir, cfg.HTTP.TLSKey))
@@ -181,6 +188,9 @@ func (r *Runtime) Run(parent context.Context) (runErr error) {
 	}
 	if r.options.WebUI != nil {
 		engine.WebUI.SetEnabled(*r.options.WebUI)
+	}
+	if !config.IsLoopbackListen(cfg.HTTP.Listen) && !engine.HasCustomAdminToken() {
+		return fault.New("INSECURE_DEFAULT_TOKEN", "非本机监听禁止使用默认或空管理员 Token，请先设置自定义管理员 Token")
 	}
 	var listen net.ListenConfig
 	listener, err := listen.Listen(ctx, "tcp", cfg.HTTP.Listen)
@@ -292,6 +302,7 @@ func (r *Runtime) Status() Status {
 	if engine != nil {
 		status.WebUIEnabled = engine.WebUI.Status().Enabled
 		status.DefaultAdminToken = engine.IsDefaultAdminToken()
+		status.HasCustomAdminToken = !engine.IsDefaultAdminToken() && engine.CurrentAdminToken() != ""
 		status.PublicListener = !config.IsLoopbackListen(engine.Config.HTTP.Listen)
 		status.Adapters = engine.AdapterStatus()
 		for _, node := range engine.Hub.Status() {

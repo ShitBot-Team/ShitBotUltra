@@ -203,6 +203,8 @@ func doAdminRaw(t *testing.T, h http.Handler, method, path, host, origin, token,
 	}
 	req := httptest.NewRequest(method, path, reader)
 	req.Host = host
+	req.RemoteAddr = "127.0.0.1:54321"
+	req.Header.Set("X-SBU-Client", "sbu-test")
 	if origin != "" {
 		req.Header.Set("Origin", origin)
 	}
@@ -272,6 +274,7 @@ func connectStubMCNode(t *testing.T, engine *bootstrap.Engine, node config.Node,
 	ctx, cancel := context.WithCancel(context.Background())
 
 	header := http.Header{}
+	header.Set("X-SBU-Client", "sbu-test")
 	header.Set("X-SBU-Node-ID", node.ID)
 	header.Set("Authorization", "Bearer "+token)
 	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: header})
@@ -296,6 +299,7 @@ func connectStubMCNode(t *testing.T, engine *bootstrap.Engine, node config.Node,
 	})
 	helloEnv, _ := json.Marshal(bridge.Envelope{
 		ProtocolVersion: bridge.Version,
+		SBU:             "sbu-test",
 		Kind:            "control",
 		Type:            "hello",
 		MessageID:       securefs.ID(),
@@ -342,6 +346,7 @@ func connectStubMCNode(t *testing.T, engine *bootstrap.Engine, node config.Node,
 			rawPayload, _ := json.Marshal(payload)
 			resp := bridge.Envelope{
 				ProtocolVersion: bridge.Version,
+				SBU:             "sbu-test",
 				Kind:            "response",
 				Type:            env.Type,
 				MessageID:       securefs.ID(),
@@ -415,20 +420,55 @@ func TestAdminHostOriginAndBearerAuth(t *testing.T) {
 	})
 	token := env.engine.CurrentAdminToken()
 
-	// Missing / wrong / valid Bearer auth.
+	// Missing or invalid sbu header fails with 400 INVALID_REQUEST before auth/loopback check.
+	for _, sbu := range []string{"", "bad-client", "sbu_invalid", "sbu-"} {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/status", nil)
+		req.Host = "127.0.0.1:8080"
+		req.RemoteAddr = "127.0.0.1:54321"
+		req.Header.Set("Authorization", "Bearer "+token)
+		if sbu != "" {
+			req.Header.Set("X-SBU-Client", sbu)
+		}
+		rec := httptest.NewRecorder()
+		env.handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest || decodeAPIErrorCode(t, rec.Body.Bytes()) != "INVALID_REQUEST" {
+			t.Fatalf("sbu=%q: got %d (%s), want 400 INVALID_REQUEST", sbu, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Non-loopback host with default admin token must be rejected with 403 INSECURE_DEFAULT_TOKEN.
+	recDefaultRemote := doAdminRaw(t, env.handler, http.MethodGet, "/api/v1/status", "admin.example.local", "", token, "", "", nil)
+	if recDefaultRemote.Code != http.StatusForbidden || decodeAPIErrorCode(t, recDefaultRemote.Body.Bytes()) != "INSECURE_DEFAULT_TOKEN" {
+		t.Fatalf("expected 403 INSECURE_DEFAULT_TOKEN for non-loopback host with default token, got %d: %s", recDefaultRemote.Code, recDefaultRemote.Body.String())
+	}
+
+	// Rotate to a custom admin token so remote Bearer auth & non-loopback AllowedHosts can be verified.
+	const customToken = "custom-admin-token-for-host-tests"
+	recRot := doAdminJSON(t, env.handler, http.MethodPut, "/api/v1/admin-token", token, "", map[string]any{"new_token": customToken})
+	if recRot.Code != http.StatusOK {
+		t.Fatalf("rotate token failed: %d: %s", recRot.Code, recRot.Body.String())
+	}
+	token = customToken
+
+	// Remote Bearer auth (missing / wrong / valid) + loopback no-token entry.
 	for _, tc := range []struct {
-		name   string
-		auth   string
-		status int
+		name       string
+		remoteAddr string
+		auth       string
+		status     int
 	}{
-		{"missing", "", http.StatusUnauthorized},
-		{"wrong_scheme", "Basic YWRtaW46MTIz", http.StatusUnauthorized},
-		{"wrong_token", "Bearer wrong-secret-token", http.StatusUnauthorized},
-		{"valid_token", "Bearer " + token, http.StatusOK},
+		{"loopback_no_token", "127.0.0.1:54321", "", http.StatusOK},
+		{"loopback_wrong_token", "127.0.0.1:54321", "Bearer wrong-secret-token", http.StatusUnauthorized},
+		{"remote_missing", "192.0.2.1:1234", "", http.StatusUnauthorized},
+		{"remote_wrong_scheme", "192.0.2.1:1234", "Basic YWRtaW46MTIz", http.StatusUnauthorized},
+		{"remote_wrong_token", "192.0.2.1:1234", "Bearer wrong-secret-token", http.StatusUnauthorized},
+		{"remote_valid_token", "192.0.2.1:1234", "Bearer " + token, http.StatusOK},
 	} {
 		t.Run("auth_"+tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/status", nil)
 			req.Host = "127.0.0.1:8080"
+			req.RemoteAddr = tc.remoteAddr
+			req.Header.Set("X-SBU-Client", "sbu-test")
 			if tc.auth != "" {
 				req.Header.Set("Authorization", tc.auth)
 			}
@@ -491,6 +531,8 @@ func TestAdminHostOriginAndBearerAuth(t *testing.T) {
 		t.Run("origin_"+tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/status", nil)
 			req.Host = "127.0.0.1:8080"
+			req.RemoteAddr = "127.0.0.1:54321"
+			req.Header.Set("X-SBU-Client", "sbu-test")
 			req.Header.Set("Authorization", "Bearer "+token)
 			req.Header.Set("Origin", tc.origin)
 			if tc.tlsOn {
@@ -1803,6 +1845,8 @@ func TestAdminSSEStreamEventsAndReplay(t *testing.T) {
 	// Invalid Last-Event-ID rejected before stream begins.
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/events", nil)
 	req.Host = "127.0.0.1:8080"
+	req.RemoteAddr = "127.0.0.1:54321"
+	req.Header.Set("X-SBU-Client", "sbu-test")
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Last-Event-ID", "not-a-uint")
 	rec := httptest.NewRecorder()
@@ -1828,6 +1872,7 @@ func TestAdminSSEStreamEventsAndReplay(t *testing.T) {
 			cancel()
 			t.Fatal(err)
 		}
+		r.Header.Set("X-SBU-Client", "sbu-test")
 		r.Header.Set("Authorization", "Bearer "+token)
 		if lastID != "" {
 			r.Header.Set("Last-Event-ID", lastID)

@@ -124,6 +124,7 @@ func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	h.syncLivePasswordResetSettings()
 	h.engine.Events.Publish("config.saved", map[string]bool{"restart_required": result.RestartRequired})
 	w.Header().Set("ETag", strconv.Quote(doc.Revision))
 	respond(w, http.StatusOK, result)

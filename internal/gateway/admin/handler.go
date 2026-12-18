@@ -28,9 +28,25 @@ type Handler struct {
 
 func New(engine *bootstrap.Engine, status func() any, listenAddress string) *Handler {
 	h := &Handler{engine: engine, status: status, mux: http.NewServeMux(), hosts: append([]string{}, engine.Config.HTTP.AllowedHosts...)}
-	host, port, _ := net.SplitHostPort(listenAddress)
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		h.hosts = append(h.hosts, net.JoinHostPort(host, port), net.JoinHostPort("localhost", port))
+	host, port, err := net.SplitHostPort(listenAddress)
+	if err == nil {
+		if portNum, portErr := strconv.Atoi(port); portErr == nil && portNum > 0 {
+			if strings.EqualFold(host, "localhost") {
+				h.hosts = append(h.hosts, net.JoinHostPort("127.0.0.1", port), net.JoinHostPort("localhost", port))
+			} else if ip := net.ParseIP(host); ip != nil {
+				if ip.IsLoopback() {
+					h.hosts = append(h.hosts, net.JoinHostPort(host, port), net.JoinHostPort("localhost", port))
+					if ip.To4() != nil && host != "127.0.0.1" {
+						h.hosts = append(h.hosts, net.JoinHostPort("127.0.0.1", port))
+					}
+				} else if ip.IsUnspecified() {
+					h.hosts = append(h.hosts, net.JoinHostPort("127.0.0.1", port), net.JoinHostPort("localhost", port))
+					if ip.To4() == nil {
+						h.hosts = append(h.hosts, net.JoinHostPort("::1", port))
+					}
+				}
+			}
+		}
 	}
 	h.mux.HandleFunc("GET /api/v1/status", func(w http.ResponseWriter, r *http.Request) { respond(w, http.StatusOK, h.status()) })
 	h.mux.HandleFunc("GET /api/v1/dashboard", h.dashboard)
@@ -65,6 +81,8 @@ func New(engine *bootstrap.Engine, status func() any, listenAddress string) *Han
 	h.registerSettings()
 	h.registerTasks()
 	h.registerGroups()
+	h.registerNetwork()
+	h.registerPasswordReset()
 	return h
 }
 
@@ -102,9 +120,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !h.checkOrigin(w, r) {
 		return
 	}
-	if !h.isAuthorized(r) {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		respond(w, http.StatusUnauthorized, map[string]any{"error": map[string]string{"code": "UNAUTHORIZED", "message": "需要管理凭据"}})
+	if !h.validateSBURequest(w, r) {
+		return
+	}
+	if !h.authorize(w, r) {
 		return
 	}
 	if r.URL.Path != "/api/v1/events" && r.URL.Path != "/api/v1/ws" {
@@ -115,19 +134,102 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mux.ServeHTTP(w, r)
 }
 
-func (h *Handler) isAuthorized(r *http.Request) bool {
-	auth := r.Header.Get("Authorization")
-	if !strings.HasPrefix(auth, "Bearer ") {
+func extractAdminSBUClient(r *http.Request) string {
+	if vals := r.Header.Values("X-SBU-Client"); len(vals) > 0 {
+		if len(vals) != 1 {
+			return ""
+		}
+		return vals[0]
+	}
+	if vals := r.Header.Values("sbu"); len(vals) > 0 {
+		if len(vals) != 1 {
+			return ""
+		}
+		return vals[0]
+	}
+	if r.URL.Path == "/api/v1/ws" {
+		if vals := r.URL.Query()["sbu"]; len(vals) == 1 {
+			return vals[0]
+		}
+	}
+	return ""
+}
+
+func (h *Handler) validateSBURequest(w http.ResponseWriter, r *http.Request) bool {
+	if !config.ValidSBUClient(extractAdminSBUClient(r)) {
+		writeError(w, fault.New("INVALID_REQUEST", "请求缺少合法的 sbu 标识校验字段"))
 		return false
 	}
-	supplied := strings.TrimPrefix(auth, "Bearer ")
-	if subtle.ConstantTimeCompare([]byte(supplied), []byte(h.engine.CurrentAdminToken())) == 1 {
+	return true
+}
+
+func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) bool {
+	isLocal := isLoopbackRemoteAddr(r.RemoteAddr) && isLoopbackHost(r.Host)
+	auth := r.Header.Get("Authorization")
+	if auth != "" {
+		if !h.isAuthorized(r) {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			respond(w, http.StatusUnauthorized, map[string]any{"error": map[string]string{"code": "UNAUTHORIZED", "message": "需要管理凭据"}})
+			return false
+		}
+		if !isLocal && !h.engine.HasCustomAdminToken() {
+			respond(w, http.StatusForbidden, map[string]any{"error": fault.New("INSECURE_DEFAULT_TOKEN", "远程访问前必须先在本机设置自定义管理员 Token")})
+			return false
+		}
 		return true
 	}
-	if desktopTok := h.engine.DesktopToken(); desktopTok != "" && isLoopbackRemoteAddr(r.RemoteAddr) {
-		return subtle.ConstantTimeCompare([]byte(supplied), []byte(desktopTok)) == 1
+	if isLocal {
+		return true
 	}
+	if !h.engine.HasCustomAdminToken() {
+		respond(w, http.StatusForbidden, map[string]any{"error": fault.New("INSECURE_DEFAULT_TOKEN", "远程访问前必须先在本机设置自定义管理员 Token")})
+		return false
+	}
+	w.Header().Set("WWW-Authenticate", "Bearer")
+	respond(w, http.StatusUnauthorized, map[string]any{"error": map[string]string{"code": "UNAUTHORIZED", "message": "需要管理凭据"}})
 	return false
+}
+
+func (h *Handler) isAuthorized(r *http.Request) bool {
+	isLocal := isLoopbackRemoteAddr(r.RemoteAddr) && isLoopbackHost(r.Host)
+	auth := r.Header.Get("Authorization")
+	if auth != "" {
+		if !strings.HasPrefix(auth, "Bearer ") {
+			return false
+		}
+		supplied := strings.TrimPrefix(auth, "Bearer ")
+		if adminTok := h.engine.CurrentAdminToken(); adminTok != "" && subtle.ConstantTimeCompare([]byte(supplied), []byte(adminTok)) == 1 {
+			return true
+		}
+		if desktopTok := h.engine.DesktopToken(); desktopTok != "" && isLocal {
+			return subtle.ConstantTimeCompare([]byte(supplied), []byte(desktopTok)) == 1
+		}
+		return false
+	}
+	return isLocal
+}
+
+func isLoopbackHost(hostport string) bool {
+	hostport = strings.TrimSpace(hostport)
+	if hostport == "" {
+		return false
+	}
+	host := hostport
+	if h, port, err := net.SplitHostPort(hostport); err == nil {
+		if port == "" {
+			return false
+		}
+		if _, portErr := strconv.Atoi(port); portErr != nil {
+			return false
+		}
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func isLoopbackRemoteAddr(remoteAddr string) bool {
@@ -152,7 +254,7 @@ func writeError(w http.ResponseWriter, err error) {
 		e = &fault.Error{Code: "INVALID_INPUT", Message: "请求体超过允许大小"}
 	}
 	switch e.Code {
-	case "INVALID_INPUT", "INVALID_PLAYER", "INVALID_CONFIG", "INVALID_SOURCE", "INVALID_PACKAGE", "INVALID_CODE", "INSECURE_DEFAULT_TOKEN":
+	case "INVALID_REQUEST", "INVALID_INPUT", "INVALID_PLAYER", "INVALID_CONFIG", "INVALID_SOURCE", "INVALID_PACKAGE", "INVALID_CODE", "INSECURE_DEFAULT_TOKEN":
 		status = http.StatusBadRequest
 	case "FORBIDDEN":
 		status = http.StatusForbidden
@@ -162,13 +264,13 @@ func writeError(w http.ResponseWriter, err error) {
 		status = http.StatusConflict
 	case "RATE_LIMITED", "BUSY", "CAPACITY_EXCEEDED":
 		status = http.StatusTooManyRequests
-	case "NODE_OFFLINE", "UNAVAILABLE", "RENDERER_UNAVAILABLE", "PLUGIN_DISABLED", "UPDATE_UNAVAILABLE":
+	case "NODE_OFFLINE", "UNAVAILABLE", "RENDERER_UNAVAILABLE", "PLUGIN_DISABLED", "UPDATE_UNAVAILABLE", "DISABLED", "DELIVERY_UNAVAILABLE", "NO_TARGET_NODE":
 		status = http.StatusServiceUnavailable
 	case "UNSUPPORTED_CAPABILITY":
 		status = http.StatusUnprocessableEntity
 	case "RESULT_UNKNOWN", "DEADLINE_EXCEEDED":
 		status = http.StatusGatewayTimeout
-	case "RENDER_FAILED", "PLUGIN_FAILED", "INVALID_RESPONSE":
+	case "RENDER_FAILED", "PLUGIN_FAILED", "INVALID_RESPONSE", "BRIDGE_REJECTED", "DELIVERY_FAILED":
 		status = http.StatusBadGateway
 	case "CANCELED":
 		status = http.StatusRequestTimeout
@@ -258,10 +360,11 @@ func (h *Handler) changeAdminToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.engine.SetAdminToken(validated)
-	h.engine.Events.Publish("admin_token.changed", map[string]any{"default_admin_token": false})
+	h.engine.Events.Publish("admin_token.changed", map[string]any{"default_admin_token": false, "has_custom_admin_token": true})
 	respond(w, http.StatusOK, map[string]any{
-		"updated":             true,
-		"token":               validated,
-		"default_admin_token": false,
+		"updated":                true,
+		"token":                  validated,
+		"default_admin_token":    false,
+		"has_custom_admin_token": true,
 	})
 }

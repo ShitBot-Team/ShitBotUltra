@@ -47,7 +47,7 @@ func (h *Handler) action(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if !slices.Contains([]string{"chat.send", "player.kick", "command.execute", "inventory.read", "tps.read", "permission.check", "placeholder.resolve"}, body.Type) || len(body.Payload) == 0 {
+	if !slices.Contains([]string{"chat.send", "player.kick", "command.execute", "inventory.read", "tps.read", "permission.check", "placeholder.resolve", "password.reset", "password.change"}, body.Type) || len(body.Payload) == 0 {
 		writeError(w, fault.New("INVALID_INPUT", "动作类型或参数无效"))
 		return
 	}

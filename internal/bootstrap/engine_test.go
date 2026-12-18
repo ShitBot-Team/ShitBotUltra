@@ -271,6 +271,7 @@ func connectFakeMCNode(t *testing.T, engine *Engine, node config.Node, token str
 	ctx, cancel := context.WithCancel(context.Background())
 
 	header := http.Header{}
+	header.Set("X-SBU-Client", "sbu-test")
 	header.Set("X-SBU-Node-ID", node.ID)
 	header.Set("Authorization", "Bearer "+token)
 	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: header})
@@ -295,6 +296,7 @@ func connectFakeMCNode(t *testing.T, engine *Engine, node config.Node, token str
 	})
 	helloEnv, _ := json.Marshal(bridge.Envelope{
 		ProtocolVersion: bridge.Version,
+		SBU:             "sbu-bridge-v1",
 		Kind:            "control",
 		Type:            "hello",
 		MessageID:       securefs.ID(),
@@ -349,6 +351,7 @@ func connectFakeMCNode(t *testing.T, engine *Engine, node config.Node, token str
 			rawPayload, _ := json.Marshal(payload)
 			resp := bridge.Envelope{
 				ProtocolVersion: bridge.Version,
+				SBU:             "sbu-bridge-v1",
 				Kind:            "response",
 				Type:            env.Type,
 				MessageID:       securefs.ID(),
@@ -1315,5 +1318,153 @@ func TestObservedConversationUpdates(t *testing.T) {
 		if item.Conversation.ID == targetOldest {
 			t.Fatalf("expected oldest conversation %q to be evicted", targetOldest)
 		}
+	}
+}
+
+func TestBotPasswordResetChangeAndSetEmail(t *testing.T) {
+	var resetReqs []bridge.PasswordResetRequest
+	var changeReqs []bridge.PasswordChangeRequest
+	var mu sync.Mutex
+	nodeSecret := strings.Repeat("m", 32)
+	conv := adapter.Conversation{Identity: adapter.Identity{Platform: "qq.numeric", Scope: "global", ID: "9001"}, Kind: "group"}
+
+	h := newTestEngineHarness(t, func(dir string, cfg *config.Config) {
+		nodeRef := writeBootstrapSecret(t, dir, "survival.token", nodeSecret)
+		botRef := writeBootstrapSecret(t, dir, "bot.token", strings.Repeat("d", 32))
+		cfg.Connections = []config.Connection{{
+			ID: "qq", Type: "fake.bot", Enabled: true, Token: botRef,
+		}}
+		cfg.Nodes = []config.Node{{
+			ID: "survival", NetworkID: "main", ServerID: "survival", Token: nodeRef,
+			IdentityMode: "offline", SessionAuthority: true, LoginGate: true,
+			Actions: []string{"password.reset", "password.change", "command.execute"},
+		}}
+		cfg.Routes = []config.Route{
+			{ID: "cmd-route", ConnectionID: "qq", Conversation: conv, NodeIDs: []string{"survival"}, Commands: true, ToGame: true, ToBot: true},
+		}
+		cfg.PasswordReset = config.PasswordResetConfig{
+			Enabled:                 true,
+			CooldownSeconds:         60,
+			TemporaryPasswordLength: 12,
+			AllowCustomPassword:     true,
+			RequireForceChange:      true,
+			DeliveryMode:            "private_message",
+			ExecutionMode:           "bridge",
+			CommandTemplate:         "authme password {player} {password}",
+		}
+	})
+
+	node := h.engine.Config.Nodes[0]
+	_ = connectFakeMCNode(t, h.engine, node, nodeSecret, []string{"password.reset", "password.change", "command.execute"}, func(env bridge.Envelope) (any, *bridge.Error) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch env.Type {
+		case "password.reset":
+			var req bridge.PasswordResetRequest
+			_ = json.Unmarshal(env.Payload, &req)
+			resetReqs = append(resetReqs, req)
+			return bridge.PasswordOperationResult{
+				Player:             req.Player,
+				Accepted:           true,
+				Plugin:             "AuthMe",
+				ForceChangeApplied: req.RequireForceChange,
+				Message:            "ok",
+			}, nil
+		case "password.change":
+			var req bridge.PasswordChangeRequest
+			_ = json.Unmarshal(env.Payload, &req)
+			changeReqs = append(changeReqs, req)
+			return bridge.PasswordOperationResult{
+				Player:   req.Player,
+				Accepted: true,
+				Plugin:   "AuthMe",
+				Message:  "changed",
+			}, nil
+		default:
+			return map[string]any{"ok": true}, nil
+		}
+	})
+
+	owner := adapter.Identity{Platform: "qq.numeric", Scope: "global", ID: "12345678"}
+	if err := h.engine.Bindings.Add(context.Background(), binding.Record{
+		NetworkID: "main",
+		Player:    bridge.Player{Name: "Alice", IdentityMode: "offline"},
+		Owner:     &owner,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	route := h.engine.Config.Routes[0]
+	bot := h.adapters[route.ConnectionID]
+
+	// 1. Group /setemail
+	h.engine.handleBot(context.Background(), adapter.Event{
+		ConnectionID: route.ConnectionID,
+		ID:           "msg-email-1",
+		MessageID:    "m-e1",
+		Type:         "message",
+		Conversation: route.Conversation,
+		Sender:       adapter.Actor{Identity: owner, DisplayName: "AliceQQ"},
+		Message:      adapter.Text("/setemail alice@example.com"),
+		OccurredAt:   time.Now().UTC(),
+	})
+	replyEmail := bot.waitSent(t)
+	if !strings.Contains(replyEmail.Message.PlainText(), "已为 Alice 设置找回邮箱") {
+		t.Fatalf("unexpected /setemail reply: %q", replyEmail.Message.PlainText())
+	}
+	gotEmail, err := h.engine.PasswordReset.GetEmail(context.Background(), "main", "Alice")
+	if err != nil || gotEmail != "alice@example.com" {
+		t.Fatalf("expected stored email alice@example.com, got %q (err=%v)", gotEmail, err)
+	}
+
+	// 2. Group /resetpassword -> sends temporary password via private message and masked reply in group.
+	h.engine.handleBot(context.Background(), adapter.Event{
+		ConnectionID: route.ConnectionID,
+		ID:           "msg-reset-1",
+		MessageID:    "m-r1",
+		Type:         "message",
+		Conversation: route.Conversation,
+		Sender:       adapter.Actor{Identity: owner, DisplayName: "AliceQQ"},
+		Message:      adapter.Text("/resetpassword"),
+		OccurredAt:   time.Now().UTC(),
+	})
+	msg1 := bot.waitSent(t)
+	msg2 := bot.waitSent(t)
+	var pmMsg, groupMsg capturedBotSend
+	for _, m := range []capturedBotSend{msg1, msg2} {
+		if m.Conversation.Kind == "private" {
+			pmMsg = m
+		} else {
+			groupMsg = m
+		}
+	}
+	if pmMsg.Conversation.ID != owner.ID || !strings.Contains(pmMsg.Message.PlainText(), "新临时密码：") {
+		t.Fatalf("expected temporary password sent via private message, got msg1=%+v msg2=%+v", msg1, msg2)
+	}
+	mu.Lock()
+	if len(resetReqs) != 1 || resetReqs[0].Player.Name != "Alice" || !resetReqs[0].RequireForceChange {
+		mu.Unlock()
+		t.Fatalf("unexpected bridge reset requests: %+v", resetReqs)
+	}
+	tempPass := resetReqs[0].TemporaryPassword
+	mu.Unlock()
+	if strings.Contains(groupMsg.Message.PlainText(), tempPass) {
+		t.Fatalf("group chat reply leaked plaintext temporary password: %q", groupMsg.Message.PlainText())
+	}
+
+	// 3. Group /changepassword is rejected to avoid password leakage; private chat succeeds.
+	h.engine.handleBot(context.Background(), adapter.Event{
+		ConnectionID: route.ConnectionID,
+		ID:           "msg-chg-group",
+		MessageID:    "m-cg1",
+		Type:         "message",
+		Conversation: route.Conversation,
+		Sender:       adapter.Actor{Identity: owner, DisplayName: "AliceQQ"},
+		Message:      adapter.Text("/changepassword NewSecret99"),
+		OccurredAt:   time.Now().UTC(),
+	})
+	groupReject := bot.waitSent(t)
+	if !strings.Contains(groupReject.Message.PlainText(), "私聊") {
+		t.Fatalf("expected group changepassword warning, got %q", groupReject.Message.PlainText())
 	}
 }

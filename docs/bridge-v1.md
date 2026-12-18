@@ -6,8 +6,8 @@ Minecraft 服务端（Paper、Folia、Velocity、Bungee 等）通过 `/bridge/v1
 
 ## 连接建立与断点恢复
 
-1. **握手鉴权**：游戏插件连接 `ws(s)://<host>/bridge/v1`，Header 需携带 `Authorization: Bearer <node_token>` 与 `X-SBU-Node-ID: <node_id>`（请勿发送浏览器 `Origin` Header，不开启 WebSocket 压缩）。同一 `node_id` 同一时间仅允许一个活动会话，重复连接会返回 HTTP 409。
-2. **发送 `hello`**：连接成功后 10 秒内发送 `kind=control`、`type=hello`、`sequence=0` 信封。节点 ID、`network_id`、`server_id` 必须与 Core 配置匹配；`boot_id` 每次开服重新生成，同一进程内断线重连保持不变。
+1. **握手鉴权**：游戏插件连接 `ws(s)://<host>/bridge/v1`，Header 需携带 `X-SBU-Client: sbu-...`、`Authorization: Bearer <node_token>` 与 `X-SBU-Node-ID: <node_id>`（请勿发送浏览器 `Origin` Header，不开启 WebSocket 压缩）。Core 会先校验 `X-SBU-Client` 与信封中的 `sbu` 字段格式合法性，再执行令牌与节点鉴权及下一步处理。同一 `node_id` 同一时间仅允许一个活动会话，重复连接会返回 HTTP 409。
+2. **发送 `hello`**：连接成功后 10 秒内发送 `kind=control`、`type=hello`、`sequence=0` 且带 `sbu` 字段的信封。节点 ID、`network_id`、`server_id` 必须与 Core 配置匹配；`boot_id` 每次开服重新生成，同一进程内断线重连保持不变。
 3. **接收 `welcome` 与状态同步**：Core 返回心跳规则（每 20 秒发送一次 WebSocket Ping，10 秒无回应断开）、单条消息上限（3 MiB）、持久化事件游标以及 `snapshot_required` 标记。
    - **序号规则**：收发双方向各自维护严格递增的 `sequence`（`1` 到 `2^53-1`），重启或重连新事件必须高于 `resume_sequence`。
    - **权威节点快照**：配置为 `session_authority: true` 的节点在每次连接后必须优先上报一次最新的全服 `players.snapshot`，使 Core 以真实在线状态为基准恢复。
@@ -32,7 +32,8 @@ Minecraft 服务端（Paper、Folia、Velocity、Bungee 等）通过 `/bridge/v1
 | Core → 游戏（Request） | `command.execute` | 执行配置的控制台指令 |
 | Core → 游戏（Request） | `inventory.read` | 按需采集指定玩家的即时背包快照 |
 | Core → 游戏（Request） | `tps.read` | 查询服务器真实 `tps` / `mspt` / 内存与可选 `cpu_percent` 统计（代理端无法测量时 `tps` 置 `null`）；Core 亦会每 15 秒周期性采样已授权 `tps.read` 的在线节点 |
-| Core → 游戏（Request） | `permission.check` / `placeholder.resolve` | 透传受权平台指令的参数与结果（需游戏端插件自行实现对接） |
+| Core → 游戏（Request） | `permission.check` / `placeholder.resolve` | 校验玩家权限节点（`{ player, permission, node }` → `{ player, permission, allowed, source }`）与解析占位符文本（`{ player, text }` → `{ player, text, result }`） |
+| Core → 游戏（Request） | `password.reset` / `password.change` | 重置或修改玩家在登录插件（如 AuthMe 等）中的密码，可选 `require_force_change` 强制下次登录改密（返回 `accepted`、`plugin`、`force_change_applied`） |
 
 ---
 

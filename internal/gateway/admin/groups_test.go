@@ -3,6 +3,7 @@ package admin
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/ShitBot-Team/ShitBotUltra/internal/config"
@@ -48,6 +49,16 @@ func TestGroupEndpointsBlacklistSimulateDiagnoseAndDatabaseStatus(t *testing.T) 
 			{Name: "broadcast", GroupID: "grp-1", NodeID: "srv-a", Template: "say {0}", Arguments: []string{".{1,32}"}, CooldownSeconds: 10},
 		}
 	})
+
+	// Missing X-SBU-Client fails with 400 INVALID_REQUEST on loopback.
+	noSBURec := httptest.NewRecorder()
+	noSBUReq := httptest.NewRequest(http.MethodGet, "/api/v1/groups", nil)
+	noSBUReq.Host = "127.0.0.1:8080"
+	noSBUReq.RemoteAddr = "127.0.0.1:54321"
+	env.handler.ServeHTTP(noSBURec, noSBUReq)
+	if noSBURec.Code != http.StatusBadRequest || decodeAPIErrorCode(t, noSBURec.Body.Bytes()) != "INVALID_REQUEST" {
+		t.Fatalf("expected 400 INVALID_REQUEST without X-SBU-Client, got %d: %s", noSBURec.Code, noSBURec.Body.String())
+	}
 
 	// GET /api/v1/groups lists both declared groups (even empty grp-2).
 	statusCode, body := doAdminJSONReq(t, env.handler, http.MethodGet, "/api/v1/groups", nil)

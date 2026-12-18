@@ -81,6 +81,7 @@ type Status struct {
 	LastError             string           `json:"last_error,omitempty"`
 	WebUIEnabled          bool             `json:"webui_enabled"`
 	DefaultAdminToken     bool             `json:"default_admin_token"`
+	HasCustomAdminToken   bool             `json:"has_custom_admin_token"`
 	PublicListener        bool             `json:"public_listener"`
 }
 

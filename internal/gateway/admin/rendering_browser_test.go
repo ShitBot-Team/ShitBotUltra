@@ -55,6 +55,8 @@ func doAdminJSON(t *testing.T, h http.Handler, method, path, token, ifMatch stri
 	}
 	req := httptest.NewRequest(method, path, reader)
 	req.Host = "127.0.0.1:8080"
+	req.RemoteAddr = "127.0.0.1:54321"
+	req.Header.Set("X-SBU-Client", "sbu-test")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -73,9 +75,29 @@ func TestRenderingBrowserAdminEndpoints(t *testing.T) {
 	engine, h, dir := newTestAdminHandler(t)
 	token := engine.CurrentAdminToken()
 
-	// Unauthorized access rejected.
-	if rec := doAdminJSON(t, h, http.MethodGet, "/api/v1/rendering/browser", "", "", nil); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 without token, got %d", rec.Code)
+	// Missing X-SBU-Client rejected with 400 even on loopback with valid token.
+	noSBUReq := httptest.NewRequest(http.MethodGet, "/api/v1/rendering/browser", nil)
+	noSBUReq.Host = "127.0.0.1:8080"
+	noSBUReq.RemoteAddr = "127.0.0.1:54321"
+	noSBUReq.Header.Set("Authorization", "Bearer "+token)
+	noSBURec := httptest.NewRecorder()
+	h.ServeHTTP(noSBURec, noSBUReq)
+	if noSBURec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 without X-SBU-Client, got %d: %s", noSBURec.Code, noSBURec.Body.String())
+	}
+
+	// Wrong token rejected with 401; remote without token rejected with 403/401.
+	if rec := doAdminJSON(t, h, http.MethodGet, "/api/v1/rendering/browser", "wrong-token", "", nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 with wrong token, got %d", rec.Code)
+	}
+	remoteReq := httptest.NewRequest(http.MethodGet, "/api/v1/rendering/browser", nil)
+	remoteReq.Host = "127.0.0.1:8080"
+	remoteReq.RemoteAddr = "192.0.2.1:1234"
+	remoteReq.Header.Set("X-SBU-Client", "sbu-test")
+	remoteRec := httptest.NewRecorder()
+	h.ServeHTTP(remoteRec, remoteReq)
+	if remoteRec.Code != http.StatusForbidden && remoteRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 403/401 on remote without token, got %d", remoteRec.Code)
 	}
 
 	// GET /api/v1/rendering includes additive browser fields.

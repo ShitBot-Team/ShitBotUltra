@@ -28,15 +28,37 @@ func TestAdminWebSocketStream(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	// Unauthenticated connection must be rejected with 401.
+	// Missing or invalid sbu header/query must be rejected with 400 before auth/loopback check.
 	_, resp, err := websocket.Dial(ctx, wsURL, nil)
-	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("expected 401 for unauthenticated ws dial, got err=%v resp=%v", err, resp)
+	if err == nil || resp == nil || resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for ws dial missing sbu, got err=%v resp=%v", err, resp)
+	}
+	_, resp, err = websocket.Dial(ctx, wsURL+"?sbu=invalid_tag", nil)
+	if err == nil || resp == nil || resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for ws dial invalid sbu, got err=%v resp=%v", err, resp)
 	}
 
-	// Authenticated connection receives connected handshake, pong, and live events.
+	// Loopback ws dial with wrong Bearer token must still be rejected with 401.
+	_, resp, err = websocket.Dial(ctx, wsURL+"?sbu=sbu-test", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer wrong-token"}},
+	})
+	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for loopback ws dial with wrong token, got err=%v resp=%v", err, resp)
+	}
+
+	// Loopback ws dial with ?sbu=sbu-test and NO token succeeds (browser WebSocket client).
+	connNoTok, _, err := websocket.Dial(ctx, wsURL+"?sbu=sbu-test", nil)
+	if err != nil {
+		t.Fatalf("loopback no-token ws dial with ?sbu=sbu-test failed: %v", err)
+	}
+	_ = connNoTok.Close(websocket.StatusNormalClosure, "ok")
+
+	// Authenticated connection with X-SBU-Client header receives connected handshake, pong, and live events.
 	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + config.DefaultAdminToken}},
+		HTTPHeader: http.Header{
+			"X-SBU-Client":  {"sbu-test"},
+			"Authorization": {"Bearer " + config.DefaultAdminToken},
+		},
 	})
 	if err != nil {
 		t.Fatalf("authenticated ws dial failed: %v", err)
@@ -91,8 +113,14 @@ func TestDesktopTokenSurvivesAdminTokenRotationLoopbackOnly(t *testing.T) {
 		t.Fatalf("admin token rotation failed: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// Non-loopback RemoteAddr (httptest default 192.0.2.1:1234) must reject DesktopToken.
-	recRemote := doAdminJSON(t, env.handler, http.MethodGet, "/api/v1/status", desktopToken, "", nil)
+	// Non-loopback RemoteAddr (192.0.2.1:1234) must reject DesktopToken.
+	reqRemote := httptest.NewRequest(http.MethodGet, "/api/v1/status", nil)
+	reqRemote.Host = "127.0.0.1:8080"
+	reqRemote.RemoteAddr = "192.0.2.1:1234"
+	reqRemote.Header.Set("X-SBU-Client", "sbu-test")
+	reqRemote.Header.Set("Authorization", "Bearer "+desktopToken)
+	recRemote := httptest.NewRecorder()
+	env.handler.ServeHTTP(recRemote, reqRemote)
 	if recRemote.Code != http.StatusUnauthorized {
 		t.Fatalf("expected non-loopback request with desktop token to fail 401, got %d", recRemote.Code)
 	}
@@ -101,6 +129,7 @@ func TestDesktopTokenSurvivesAdminTokenRotationLoopbackOnly(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/status", nil)
 	req.Host = "127.0.0.1:8080"
 	req.RemoteAddr = "127.0.0.1:54321"
+	req.Header.Set("X-SBU-Client", "sbu-test")
 	req.Header.Set("Authorization", "Bearer "+desktopToken)
 	recLocal := httptest.NewRecorder()
 	env.handler.ServeHTTP(recLocal, req)
@@ -112,6 +141,7 @@ func TestDesktopTokenSurvivesAdminTokenRotationLoopbackOnly(t *testing.T) {
 	reqCollision := httptest.NewRequest(http.MethodPut, "/api/v1/admin-token", strings.NewReader(`{"new_token":"`+desktopToken+`"}`))
 	reqCollision.Host = "127.0.0.1:8080"
 	reqCollision.RemoteAddr = "127.0.0.1:54321"
+	reqCollision.Header.Set("X-SBU-Client", "sbu-test")
 	reqCollision.Header.Set("Authorization", "Bearer rotated-webui-token-2026")
 	reqCollision.Header.Set("Content-Type", "application/json")
 	recCollision := httptest.NewRecorder()

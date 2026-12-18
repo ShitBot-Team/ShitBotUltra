@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	bridge "github.com/ShitBot-Team/ShitBotUltra/api/bridge/v1"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/adapter/discord"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/adapter/onebotv11"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/adapter/qqofficial"
@@ -21,10 +22,12 @@ import (
 	"github.com/ShitBot-Team/ShitBotUltra/internal/config"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/events"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/extension"
+	"github.com/ShitBot-Team/ShitBotUltra/internal/fault"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/forwarding"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/gateway/minecraft"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/importer/shitbot"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/inventory"
+	"github.com/ShitBot-Team/ShitBotUltra/internal/passwordreset"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/player"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/rendering"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/storage"
@@ -47,8 +50,9 @@ type Engine struct {
 	Plugins     *extension.Manager
 	Updates     *updating.Service
 	WebUI       *webui.Service
-	Imports     *shitbot.Service
-	Tasks       *task.Service
+	Imports       *shitbot.Service
+	PasswordReset *passwordreset.Service
+	Tasks         *task.Service
 	Events      *events.Bus
 	Hub         *minecraft.Hub
 	Telemetry   *telemetry.Sampler
@@ -110,6 +114,45 @@ func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, d
 	e.Players = player.New(db)
 	e.Inventory = inventory.New(db, cfg.InventoryRetentionDays)
 	e.Imports = shitbot.New(db, dir, cfg.Binding.MaxPlayersPerIdentity, networks)
+	prSettings, smtpPass, err := ResolvePasswordResetSettings(dir, cfg.PasswordReset)
+	if err != nil {
+		return nil, err
+	}
+	if smtpPass != "" {
+		otherSecrets[smtpPass] = true
+	}
+	e.PasswordReset = passwordreset.New(passwordreset.Dependencies{
+		DB:       db,
+		Settings: prSettings,
+		ExecuteBridgeReset: func(ctx context.Context, nodeID string, req bridge.PasswordResetRequest) (bridge.PasswordOperationResult, error) {
+			raw, err := e.Hub.Request(ctx, nodeID, "password.reset", req)
+			if err != nil {
+				return bridge.PasswordOperationResult{}, err
+			}
+			var res bridge.PasswordOperationResult
+			if json.Unmarshal(raw, &res) != nil {
+				return bridge.PasswordOperationResult{}, fault.New("INVALID_RESPONSE", "游戏端密码重置响应格式无效")
+			}
+			return res, nil
+		},
+		ExecuteBridgeChange: func(ctx context.Context, nodeID string, req bridge.PasswordChangeRequest) (bridge.PasswordOperationResult, error) {
+			raw, err := e.Hub.Request(ctx, nodeID, "password.change", req)
+			if err != nil {
+				return bridge.PasswordOperationResult{}, err
+			}
+			var res bridge.PasswordOperationResult
+			if json.Unmarshal(raw, &res) != nil {
+				return bridge.PasswordOperationResult{}, fault.New("INVALID_RESPONSE", "游戏端密码修改响应格式无效")
+			}
+			return res, nil
+		},
+		ExecuteCommand: func(ctx context.Context, nodeID, cmd, actorID string) error {
+			_, err := e.Hub.Request(ctx, nodeID, "command.execute", bridge.Command{Command: cmd, ActorID: actorID})
+			return err
+		},
+		SendPrivateMessage: e.sendPrivateMessage,
+		ResolveTargetNode:  e.resolvePasswordResetNode,
+	})
 	e.Hub = minecraft.New(ctx, db, cfg.Nodes, tokens, e)
 	browserPath := cfg.Rendering.BrowserPath
 	if browserPath != "" {
@@ -205,6 +248,10 @@ func (e *Engine) SetDesktopToken(token string) {
 
 func (e *Engine) IsDefaultAdminToken() bool {
 	return e.CurrentAdminToken() == config.DefaultAdminToken
+}
+
+func (e *Engine) HasCustomAdminToken() bool {
+	return config.HasCustomAdminToken(e.CurrentAdminToken())
 }
 
 func (e *Engine) TokenConflictsWithOtherSecret(token string) bool {
@@ -325,4 +372,148 @@ func (e *Engine) AdapterStatus() []adapter.Status {
 	}
 	slices.SortFunc(result, func(a, b adapter.Status) int { return strings.Compare(a.ID, b.ID) })
 	return result
+}
+
+type preferredConnectionKey struct{}
+
+// ResolvePasswordResetSettings converts config.PasswordResetConfig into passwordreset.Settings
+// while resolving any file:/env: SMTP password reference.
+func ResolvePasswordResetSettings(dir string, cfg config.PasswordResetConfig) (passwordreset.Settings, string, error) {
+	smtpPass := ""
+	if cfg.SMTP.Password != "" && (cfg.Enabled && cfg.SMTP.Enabled) {
+		var err error
+		smtpPass, err = config.SMTPSecret(dir, cfg.SMTP.Password)
+		if err != nil {
+			return passwordreset.Settings{}, "", err
+		}
+	} else if cfg.SMTP.Password != "" {
+		if val, err := config.SMTPSecret(dir, cfg.SMTP.Password); err == nil {
+			smtpPass = val
+		}
+	}
+	return passwordreset.Settings{
+		Enabled:                 cfg.Enabled,
+		CooldownSeconds:         cfg.CooldownSeconds,
+		TemporaryPasswordLength: cfg.TemporaryPasswordLength,
+		AllowCustomPassword:     cfg.AllowCustomPassword,
+		RequireForceChange:      cfg.RequireForceChange,
+		DeliveryMode:            cfg.DeliveryMode,
+		ExecutionMode:           cfg.ExecutionMode,
+		CommandTemplate:         cfg.CommandTemplate,
+		TargetNodeID:            cfg.TargetNodeID,
+		SMTP: passwordreset.SMTPSettings{
+			Enabled:             cfg.SMTP.Enabled,
+			Host:                cfg.SMTP.Host,
+			Port:                cfg.SMTP.Port,
+			Security:            cfg.SMTP.Security,
+			Username:            cfg.SMTP.Username,
+			Password:            smtpPass,
+			FromAddress:         cfg.SMTP.FromAddress,
+			FromName:            cfg.SMTP.FromName,
+			RecipientDomain:     cfg.SMTP.RecipientDomain,
+			SubjectTemplate:     cfg.SMTP.SubjectTemplate,
+			BodyTemplate:        cfg.SMTP.BodyTemplate,
+			AllowInsecureRemote: cfg.SMTP.AllowInsecureRemote,
+		},
+	}, smtpPass, nil
+}
+
+func (e *Engine) resolvePasswordResetNode(networkID, preferredNodeID string, preferBridge bool) (string, bool, error) {
+	statuses := e.Hub.Status()
+	hasAction := func(list []string, target string) bool {
+		return slices.Contains(list, target)
+	}
+	supportsBridgeOp := func(s minecraft.NodeStatus) bool {
+		return (hasAction(s.AllowedActions, "password.reset") && hasAction(s.Capabilities, "password.reset")) ||
+			(hasAction(s.AllowedActions, "password.change") && hasAction(s.Capabilities, "password.change"))
+	}
+	supportsCmd := func(s minecraft.NodeStatus) bool {
+		return hasAction(s.AllowedActions, "command.execute") && hasAction(s.Capabilities, "command.execute")
+	}
+
+	if preferredNodeID != "" {
+		for _, s := range statuses {
+			if s.ID == preferredNodeID {
+				if s.NetworkID != networkID {
+					return "", false, fault.New("FORBIDDEN", "指定的目标游戏节点不属于该网络")
+				}
+				if !s.Connected {
+					return "", false, fault.New("NODE_OFFLINE", "指定的目标游戏节点未连接")
+				}
+				return s.ID, supportsBridgeOp(s), nil
+			}
+		}
+		return "", false, fault.New("NOT_FOUND", "指定的目标游戏节点不存在")
+	}
+
+	var cmdCandidate string
+	var anyOnline string
+	for _, s := range statuses {
+		if s.NetworkID != networkID || !s.Connected {
+			continue
+		}
+		if anyOnline == "" {
+			anyOnline = s.ID
+		}
+		if supportsBridgeOp(s) {
+			return s.ID, true, nil
+		}
+		if cmdCandidate == "" && supportsCmd(s) {
+			cmdCandidate = s.ID
+		}
+	}
+	if cmdCandidate != "" {
+		return cmdCandidate, false, nil
+	}
+	if anyOnline != "" && !preferBridge {
+		return anyOnline, false, nil
+	}
+	if anyOnline != "" {
+		return anyOnline, false, nil
+	}
+	return "", false, fault.New("NODE_OFFLINE", "当前网络没有在线的游戏节点")
+}
+
+func (e *Engine) sendPrivateMessage(ctx context.Context, actor adapter.Identity, text string) error {
+	target := adapter.Conversation{Identity: actor, Kind: "private"}
+	msg := adapter.Text(text)
+	if preferredConnID, ok := ctx.Value(preferredConnectionKey{}).(string); ok && preferredConnID != "" {
+		if instance := e.Adapters[preferredConnID]; instance != nil {
+			if _, err := instance.Send(ctx, target, msg); err == nil {
+				return nil
+			} else if !errors.Is(err, adapter.ErrUnsupported) {
+				return adapterError(err)
+			}
+		}
+	}
+	for _, conn := range e.Config.Connections {
+		if !conn.Enabled {
+			continue
+		}
+		switch conn.Type {
+		case "onebot.v11":
+			if actor.Platform != "qq.numeric" || actor.Scope != "global" {
+				continue
+			}
+		case "qq.official":
+			if (actor.Platform != "qq.official" && actor.Platform != "qq.channel") || actor.Scope != conn.AccountID {
+				continue
+			}
+		case "discord":
+			if actor.Platform != "discord" || actor.Scope != conn.AccountID {
+				continue
+			}
+		default:
+			continue
+		}
+		instance := e.Adapters[conn.ID]
+		if instance == nil {
+			continue
+		}
+		if _, err := instance.Send(ctx, target, msg); err != nil {
+			return adapterError(err)
+		}
+		return nil
+	}
+	return fault.New("UNAVAILABLE", "没有可用的私聊发送适配器")
 }
