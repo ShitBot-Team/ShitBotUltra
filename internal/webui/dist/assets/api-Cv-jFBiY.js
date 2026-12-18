@@ -1,1 +1,0 @@
-import{c as e}from"./index-Jc2USO7l.js";import{a as t}from"./format-6Am8kT7T.js";function n(n){let r=e(n);return{list:(e,n)=>r(`bindings?network_id=`+t(e)+`&limit=100&offset=`+n),add:e=>r(`bindings`,{method:`POST`,body:e}),remove:(e,n)=>r(`bindings/`+t(e)+`/`+t(n),{method:`DELETE`}),connections:()=>r(`config/sections`)}}export{n as t};
