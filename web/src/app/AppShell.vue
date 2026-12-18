@@ -33,6 +33,8 @@ const viewport = window.matchMedia('(max-width: 820px)');
 const state = reactive<{
   route: RouteDef;
   search: string;
+  searchOpen: boolean;
+  searchIndex: number;
   collapsed: Record<string, boolean>;
   compact: boolean;
   mobile: boolean;
@@ -58,6 +60,8 @@ const state = reactive<{
 }>({
   route: findRoute('overview')!,
   search: '',
+  searchOpen: false,
+  searchIndex: 0,
   collapsed: {},
   compact: loadCompactPref(),
   mobile: false,
@@ -87,27 +91,37 @@ let navigation = 0;
 let disposed = false;
 let lastCheckedVersion = '';
 
-const matchedRoutes = computed(() => {
-  const query = state.search.trim().toLowerCase();
-  return routes.filter(
-    route => !query || (route.title + route.description + route.id).toLowerCase().includes(query)
-  );
-});
+const groupLabelMap = new Map(groups.map(group => [group.id, group.label]));
 
 const navGroupSections = computed(() =>
   groups
     .map(group => ({
       group,
-      items: matchedRoutes.value.filter(route => route.group === group.id),
+      items: routes.filter(route => route.group === group.id),
     }))
     .filter(item => item.items.length > 0)
 );
 
+const searchResults = computed(() => {
+  const query = state.search.trim().toLowerCase();
+  return routes
+    .map(route => ({
+      route,
+      groupLabel: groupLabelMap.get(route.group) || '控制台',
+    }))
+    .filter(
+      item =>
+        !query ||
+        `${item.route.title} ${item.route.description} ${item.route.id} ${item.groupLabel}`
+          .toLowerCase()
+          .includes(query)
+    );
+});
+
 const currentGroupLabel = computed(
-  () => groups.find(group => group.id === state.route.group)?.label || '控制台'
+  () => groupLabelMap.get(state.route.group) || '控制台'
 );
 
-const running = computed(() => ctx.state.status.state === 'running');
 const bt = computed(() => ctx.state.browser?.task || { phase: 'idle', progress: 0 });
 const up = computed(() => ctx.state.updates);
 const updateAvailable = computed(() => !!up.value.release?.available);
@@ -159,18 +173,56 @@ function closeMenu() {
   nextTick(() => document.getElementById('menu-toggle')?.focus());
 }
 
-async function focusSearch() {
-  setCompact(false);
-  if (state.narrow) state.mobile = true;
+async function openSearch() {
+  state.tasksOpen = false;
+  state.appearanceOpen = false;
+  state.search = '';
+  state.searchIndex = 0;
+  state.searchOpen = true;
   await nextTick();
-  document.getElementById('nav-search')?.focus();
+  document.getElementById('quick-search-input')?.focus();
 }
+
+function closeSearch() {
+  state.searchOpen = false;
+}
+
+function selectSearchResult(id: string) {
+  state.searchOpen = false;
+  void navigate(id);
+}
+
+function onSearchKeydown(event: KeyboardEvent) {
+  const count = searchResults.value.length;
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    if (count > 0) state.searchIndex = (state.searchIndex + 1) % count;
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    if (count > 0) state.searchIndex = (state.searchIndex - 1 + count) % count;
+  } else if (event.key === 'Enter' && count > 0) {
+    event.preventDefault();
+    const target = searchResults.value[state.searchIndex] || searchResults.value[0];
+    if (target) selectSearchResult(target.route.id);
+  }
+}
+
+watch(
+  () => state.search,
+  () => {
+    state.searchIndex = 0;
+  }
+);
 
 watch(
   () => state.mobile,
   value => {
     document.body.classList.toggle('navigation-open', value);
-    if (value) nextTick(() => document.getElementById('nav-search')?.focus());
+    if (value) {
+      nextTick(() =>
+        document.querySelector<HTMLElement>('#sidebar .nav-item.active, #sidebar .nav-item')?.focus()
+      );
+    }
   }
 );
 
@@ -203,6 +255,7 @@ async function navigate(id: string, fromHash = false) {
     state.mobile = false;
     state.tasksOpen = false;
     state.appearanceOpen = false;
+    state.searchOpen = false;
     if (location.hash !== '#/' + id) history.pushState(null, '', '#/' + id);
     document.title = route.title + ' · ShitBotUltra';
     await nextTick();
@@ -237,7 +290,10 @@ function onKeydown(event: KeyboardEvent) {
 
   if (((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') || (event.key === '/' && !editable)) {
     event.preventDefault();
-    focusSearch();
+    void openSearch();
+  } else if (event.key === 'Escape' && state.searchOpen) {
+    event.preventDefault();
+    closeSearch();
   } else if (event.key === 'Escape' && state.mobile) {
     event.preventDefault();
     closeMenu();
@@ -465,32 +521,18 @@ function copyChangedToken() {
         </div>
       </div>
 
-      <label class="nav-search">
-        <AppIcon name="search" :size="16" />
-        <input
-          id="nav-search"
-          type="search"
-          placeholder="查找功能"
-          aria-label="搜索导航，快捷键 Ctrl K"
-          :value="state.search"
-          @input="event => state.search = (event.target as HTMLInputElement).value"
-        >
-        <kbd aria-hidden="true">/</kbd>
-      </label>
-
       <nav aria-label="主要导航">
-        <p v-if="!navGroupSections.length" class="nav-no-results muted" role="status">没有匹配的功能</p>
         <div v-for="{ group, items } in navGroupSections" :key="group.id" class="nav-group">
           <button
             class="nav-group-label"
             type="button"
-            :aria-expanded="state.search.trim() ? true : !state.collapsed[group.id]"
+            :aria-expanded="!state.collapsed[group.id]"
             @click="state.collapsed[group.id] = !state.collapsed[group.id]"
           >
             <span>{{ group.label }}</span>
-            <span aria-hidden="true">{{ state.collapsed[group.id] && !state.search.trim() ? '+' : '−' }}</span>
+            <span aria-hidden="true">{{ state.collapsed[group.id] ? '+' : '−' }}</span>
           </button>
-          <template v-if="!state.collapsed[group.id] || state.search.trim() || state.compact">
+          <template v-if="!state.collapsed[group.id] || state.compact">
             <a
               v-for="route in items"
               :key="route.id"
@@ -509,10 +551,6 @@ function copyChangedToken() {
       </nav>
 
       <div class="sidebar-bottom">
-        <div class="sidebar-instance">
-          <span :class="['instance-dot', !running && 'warning']" aria-hidden="true" />
-          <strong>{{ running ? 'Core 运行中' : ctx.state.status.state || '连接中' }}</strong>
-        </div>
         <button class="ghost sidebar-logout" type="button" @click="logout">
           <AppIcon name="logout" :size="16" />
           退出连接
@@ -639,7 +677,7 @@ function copyChangedToken() {
             type="button"
             title="搜索功能 · Ctrl K"
             aria-label="搜索功能"
-            @click="focusSearch"
+            @click="openSearch"
           >
             <AppIcon name="search" :size="18" />
           </button>
@@ -825,5 +863,49 @@ function copyChangedToken() {
       @acknowledge="acknowledgeWhatsChanged"
       @close="state.whatsChangedOpen = false"
     />
+
+    <UiModal
+      v-if="state.searchOpen && !(ctx.state.publicListener && ctx.state.mustChangeToken)"
+      title="快速跳转功能"
+      subtitle="输入页面名称、功能说明或标识，使用 ↑↓ 选择、Enter 打开"
+      size="sm"
+      @close="closeSearch"
+    >
+      <label class="quick-search-field">
+        <AppIcon name="search" :size="16" />
+        <input
+          id="quick-search-input"
+          type="search"
+          placeholder="查找功能页面…"
+          aria-label="查找功能页面"
+          :value="state.search"
+          @input="event => state.search = (event.target as HTMLInputElement).value"
+          @keydown="onSearchKeydown"
+        >
+        <kbd aria-hidden="true">Esc</kbd>
+      </label>
+      <div v-if="searchResults.length" class="quick-search-list" role="listbox" aria-label="功能页面列表">
+        <button
+          v-for="({ route, groupLabel }, index) in searchResults"
+          :key="route.id"
+          type="button"
+          role="option"
+          :aria-selected="index === state.searchIndex"
+          :class="['quick-search-item', index === state.searchIndex && 'active', state.route.id === route.id && 'current']"
+          @mouseenter="state.searchIndex = index"
+          @click="selectSearchResult(route.id)"
+        >
+          <span class="quick-search-icon">
+            <AppIcon :name="route.icon" :size="17" />
+          </span>
+          <span class="quick-search-copy">
+            <strong>{{ route.title }}</strong>
+            <small>{{ route.description }}</small>
+          </span>
+          <UiBadge>{{ groupLabel }}</UiBadge>
+        </button>
+      </div>
+      <p v-else class="quick-search-empty muted" role="status">没有匹配的功能页面</p>
+    </UiModal>
   </div>
 </template>
