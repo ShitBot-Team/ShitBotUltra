@@ -18,14 +18,30 @@ type Options struct {
 	Installer        Installer
 }
 
+type ReleaseNoteEntry struct {
+	Version     string    `json:"version"`
+	Name        string    `json:"name,omitempty"`
+	URL         string    `json:"url"`
+	Notes       string    `json:"notes"`
+	PublishedAt time.Time `json:"published_at,omitempty"`
+}
+
 type Release struct {
-	Version   string `json:"version"`
-	URL       string `json:"url"`
-	Notes     string `json:"notes"`
-	AssetName string `json:"asset_name"`
-	Size      int64  `json:"size"`
-	SHA256    string `json:"sha256"`
-	Available bool   `json:"available"`
+	Version   string             `json:"version"`
+	URL       string             `json:"url"`
+	Notes     string             `json:"notes"`
+	Changelog []ReleaseNoteEntry `json:"changelog,omitempty"`
+	AssetName string             `json:"asset_name"`
+	Size      int64              `json:"size"`
+	SHA256    string             `json:"sha256"`
+	Available bool               `json:"available"`
+}
+
+type ChangelogResponse struct {
+	Repository  string             `json:"repository"`
+	FromVersion string             `json:"from_version"`
+	ToVersion   string             `json:"to_version"`
+	Items       []ReleaseNoteEntry `json:"items"`
 }
 
 type State struct {

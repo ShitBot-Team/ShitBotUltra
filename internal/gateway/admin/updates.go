@@ -17,6 +17,27 @@ func (h *Handler) registerUpdates() {
 	})
 	h.mux.HandleFunc("POST /api/v1/updates/check", h.checkUpdate)
 	h.mux.HandleFunc("POST /api/v1/updates/install", h.installUpdate)
+	h.mux.HandleFunc("GET /api/v1/updates/changelog", h.updateChangelog)
+}
+
+func (h *Handler) updateChangelog(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	from := q.Get("from")
+	to := q.Get("to")
+	if h.engine.Updates == nil {
+		respond(w, http.StatusOK, update.ChangelogResponse{
+			FromVersion: from,
+			ToVersion:   to,
+			Items:       []update.ReleaseNoteEntry{},
+		})
+		return
+	}
+	changelog, err := h.engine.Updates.Changelog(r.Context(), from, to)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	respond(w, http.StatusOK, changelog)
 }
 
 func (h *Handler) checkUpdate(w http.ResponseWriter, r *http.Request) {

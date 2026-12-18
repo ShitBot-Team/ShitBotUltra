@@ -710,4 +710,258 @@ func TestStartAndCloseLifecycle(t *testing.T) {
 	if _, err := svc.Install("v1.0.0", strings.Repeat("a", 64)); !fault.Is(err, "UNAVAILABLE") {
 		t.Fatalf("expected UNAVAILABLE after Close on Install, got %v", err)
 	}
+	if _, err := svc.Changelog(context.Background(), "v1.0.0", "v1.1.0"); !fault.Is(err, "UNAVAILABLE") {
+		t.Fatalf("expected UNAVAILABLE after Close on Changelog, got %v", err)
+	}
+}
+
+func TestChangelogAggregationAndCache(t *testing.T) {
+	backup := func(context.Context, string) (string, string, error) { return "", "", nil }
+
+	t.Run("Check aggregates multi-version changelog descending and Status copies slice", func(t *testing.T) {
+		col := newEventCollector()
+		svc, err := New(context.Background(), t.TempDir(), defaultTestOptions(nil), backup, col.publish)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer svc.Close()
+
+		payload := []byte("release-v1.3.0")
+		sumHex := sha256Hex(payload)
+		pub110 := time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
+		pub120 := time.Date(2026, 2, 10, 12, 0, 0, 0, time.UTC)
+		pub130 := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+
+		// Include valid multi-byte UTF-8 boundary truncation test on v1.2.0 notes.
+		longNotes := strings.Repeat("a", 63999) + "中"
+
+		injectMockHandler(svc, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Host+r.URL.Path != "api.github.com/repos/ShitBot-Team/ShitBotUltra-CLI/releases" {
+				http.NotFound(w, r)
+				return
+			}
+			releases := []remoteRelease{
+				{Tag: "v0.9.0", Name: "0.9", Body: "older", PublishedAt: pub110.Add(-24 * time.Hour)},
+				{Tag: "v1.0.0", Name: "1.0", Body: "current", PublishedAt: pub110.Add(-12 * time.Hour)},
+				{Tag: "v1.2.0", Name: "1.2", Body: longNotes, PublishedAt: pub120},
+				{Tag: "v1.1.0", Name: "1.1", Body: "fixes", PublishedAt: pub110},
+				{Tag: "v1.4.0", Name: "1.4 draft", Draft: true, Body: "draft"},
+				{Tag: "v1.5.0-rc.1", Name: "1.5 rc", Prerelease: true, Body: "rc"},
+				{Tag: "bad-tag", Name: "invalid", Body: "invalid"},
+				{
+					Tag:         "v1.3.0",
+					Name:        "1.3.0 Release",
+					Body:        "newest",
+					PublishedAt: pub130,
+					Assets: []remoteAsset{{
+						Name:   "shitbotultra-1.3.0-windows-amd64.zip",
+						URL:    "https://github.com/ShitBot-Team/ShitBotUltra-CLI/releases/download/v1.3.0/shitbotultra-1.3.0-windows-amd64.zip",
+						Size:   int64(len(payload)),
+						Digest: "sha256:" + sumHex,
+					}},
+				},
+			}
+			_ = json.NewEncoder(w).Encode(releases)
+		}))
+
+		st, err := svc.Check(context.Background())
+		if err != nil {
+			t.Fatalf("Check failed: %v", err)
+		}
+		if st.Release == nil || st.Release.Version != "v1.3.0" {
+			t.Fatalf("unexpected selected release: %+v", st.Release)
+		}
+		if len(st.Release.Changelog) != 3 {
+			t.Fatalf("expected 3 changelog entries (v1.3.0, v1.2.0, v1.1.0), got %d: %+v", len(st.Release.Changelog), st.Release.Changelog)
+		}
+		wantVersions := []string{"v1.3.0", "v1.2.0", "v1.1.0"}
+		for i, want := range wantVersions {
+			if st.Release.Changelog[i].Version != want {
+				t.Fatalf("entry[%d].Version = %q, want %q", i, st.Release.Changelog[i].Version, want)
+			}
+		}
+		if st.Release.Changelog[0].Name != "1.3.0 Release" || !st.Release.Changelog[0].PublishedAt.Equal(pub130) {
+			t.Fatalf("unexpected metadata on v1.3.0 entry: %+v", st.Release.Changelog[0])
+		}
+		if st.Release.Changelog[0].URL != "https://github.com/ShitBot-Team/ShitBotUltra-CLI/releases/tag/v1.3.0" {
+			t.Fatalf("unexpected URL on v1.3.0 entry: %q", st.Release.Changelog[0].URL)
+		}
+		if len(st.Release.Changelog[1].Notes) != 63999 {
+			t.Fatalf("expected UTF-8 safe truncation to 63999 bytes, got %d", len(st.Release.Changelog[1].Notes))
+		}
+
+		// Mutating returned Status().Release.Changelog must not mutate internal state.
+		st2 := svc.Status()
+		st2.Release.Changelog[0].Version = "mutated"
+		st3 := svc.Status()
+		if st3.Release.Changelog[0].Version != "v1.3.0" {
+			t.Fatalf("Status() did not clone Changelog slice; got %q", st3.Release.Changelog[0].Version)
+		}
+	})
+
+	t.Run("prereleases enabled includes prereleases and up-to-date yields empty changelog", func(t *testing.T) {
+		col := newEventCollector()
+		opts := defaultTestOptions(nil)
+		opts.Prereleases = true
+		svc, err := New(context.Background(), t.TempDir(), opts, backup, col.publish)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer svc.Close()
+
+		sumHex := sha256Hex([]byte("x"))
+		injectMockHandler(svc, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode([]remoteRelease{
+				{Tag: "v1.0.0", Body: "base"},
+				{Tag: "v1.1.0", Body: "stable"},
+				{
+					Tag: "v1.2.0-rc.1", Prerelease: true, Body: "rc",
+					Assets: []remoteAsset{{
+						Name:   "shitbotultra-1.2.0-rc.1-windows-amd64.zip",
+						URL:    "https://github.com/ShitBot-Team/ShitBotUltra-CLI/releases/download/v1.2.0-rc.1/shitbotultra-1.2.0-rc.1-windows-amd64.zip",
+						Size:   1,
+						Digest: "sha256:" + sumHex,
+					}},
+				},
+			})
+		}))
+
+		st, err := svc.Check(context.Background())
+		if err != nil {
+			t.Fatalf("Check failed: %v", err)
+		}
+		if len(st.Release.Changelog) != 2 || st.Release.Changelog[0].Version != "v1.2.0-rc.1" || st.Release.Changelog[1].Version != "v1.1.0" {
+			t.Fatalf("unexpected prerelease changelog: %+v", st.Release.Changelog)
+		}
+
+		// Up-to-date service should have empty Release.Changelog.
+		opts2 := defaultTestOptions(nil)
+		opts2.CurrentVersion = "2.0.0"
+		svc2, err := New(context.Background(), t.TempDir(), opts2, backup, col.publish)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer svc2.Close()
+		injectMockHandler(svc2, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode([]remoteRelease{{
+				Tag: "v1.5.0",
+				Assets: []remoteAsset{{
+					Name:   "shitbotultra-1.5.0-windows-amd64.zip",
+					URL:    "https://github.com/ShitBot-Team/ShitBotUltra-CLI/releases/download/v1.5.0/shitbotultra-1.5.0-windows-amd64.zip",
+					Size:   1,
+					Digest: "sha256:" + sumHex,
+				}},
+			}})
+		}))
+		st2, err := svc2.Check(context.Background())
+		if err != nil {
+			t.Fatalf("Check up-to-date failed: %v", err)
+		}
+		if st2.Release.Available || len(st2.Release.Changelog) != 0 {
+			t.Fatalf("expected non-available release with empty changelog, got %+v", st2.Release)
+		}
+	})
+
+	t.Run("Changelog live fetch, 15m cache, defaults, empty from cap=20, and validation", func(t *testing.T) {
+		col := newEventCollector()
+		svc, err := New(context.Background(), t.TempDir(), defaultTestOptions(nil), backup, col.publish)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer svc.Close()
+
+		var fetchCount int
+		var allReleases []remoteRelease
+		for minor := 1; minor <= 25; minor++ {
+			allReleases = append(allReleases, remoteRelease{
+				Tag:  fmt.Sprintf("v1.%d.0", minor),
+				Name: fmt.Sprintf("Release 1.%d.0", minor),
+				Body: fmt.Sprintf("Notes for 1.%d.0", minor),
+			})
+		}
+		allReleases = append(allReleases,
+			remoteRelease{Tag: "v1.26.0", Draft: true, Body: "draft"},
+			remoteRelease{Tag: "v1.27.0-rc.1", Prerelease: true, Body: "rc"},
+			remoteRelease{Tag: "v0.9.0", Body: "old"},
+			remoteRelease{Tag: "v1.0.0", Body: "base"},
+		)
+
+		injectMockHandler(svc, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fetchCount++
+			_ = json.NewEncoder(w).Encode(allReleases)
+		}))
+
+		// Invalid fromVersion / toVersion rejected before network call.
+		if _, err := svc.Changelog(context.Background(), "not-semver", "v1.3.0"); !fault.Is(err, "INVALID_INPUT") {
+			t.Fatalf("expected INVALID_INPUT for bad fromVersion, got %v", err)
+		}
+		if _, err := svc.Changelog(context.Background(), "v1.0.0", "bad-to"); !fault.Is(err, "INVALID_INPUT") {
+			t.Fatalf("expected INVALID_INPUT for bad toVersion, got %v", err)
+		}
+		if fetchCount != 0 {
+			t.Fatalf("expected 0 fetches on invalid input, got %d", fetchCount)
+		}
+
+		// Live fetch when cache is cold.
+		resp, err := svc.Changelog(context.Background(), "1.0.0", "v1.3.0")
+		if err != nil {
+			t.Fatalf("Changelog failed: %v", err)
+		}
+		if fetchCount != 1 {
+			t.Fatalf("expected 1 fetch, got %d", fetchCount)
+		}
+		if resp.Repository != "ShitBot-Team/ShitBotUltra-CLI" || resp.FromVersion != "1.0.0" || resp.ToVersion != "v1.3.0" {
+			t.Fatalf("unexpected ChangelogResponse metadata: %+v", resp)
+		}
+		if len(resp.Items) != 3 || resp.Items[0].Version != "v1.3.0" || resp.Items[1].Version != "v1.2.0" || resp.Items[2].Version != "v1.1.0" {
+			t.Fatalf("unexpected ChangelogResponse items: %+v", resp.Items)
+		}
+
+		// Subsequent call within 15 minutes uses cache (no HTTP fetch).
+		resp2, err := svc.Changelog(context.Background(), "", "v1.25.0")
+		if err != nil {
+			t.Fatalf("Changelog empty from failed: %v", err)
+		}
+		if fetchCount != 1 {
+			t.Fatalf("expected cache hit (fetchCount=1), got %d", fetchCount)
+		}
+		if len(resp2.Items) != 20 || resp2.Items[0].Version != "v1.25.0" || resp2.Items[19].Version != "v1.6.0" {
+			t.Fatalf("expected 20 capped items from v1.25.0 down to v1.6.0, got len=%d first=%+v", len(resp2.Items), resp2.Items[0])
+		}
+
+		// Default toVersion falls back to CurrentVersion when state.Release is nil.
+		respDefaultCur, err := svc.Changelog(context.Background(), "v0.8.0", "")
+		if err != nil {
+			t.Fatalf("Changelog default to CurrentVersion failed: %v", err)
+		}
+		if respDefaultCur.ToVersion != "1.0.0" || len(respDefaultCur.Items) != 2 || respDefaultCur.Items[0].Version != "v1.0.0" || respDefaultCur.Items[1].Version != "v0.9.0" {
+			t.Fatalf("unexpected default CurrentVersion changelog: %+v", respDefaultCur)
+		}
+
+		// Default toVersion uses state.Release.Version when available.
+		svc.mu.Lock()
+		svc.state.Release = &sdk.Release{Version: "v1.4.0", Available: true}
+		svc.cachedReleasesAt = time.Now().UTC().Add(-16 * time.Minute) // expire cache
+		svc.mu.Unlock()
+
+		respExpired, err := svc.Changelog(context.Background(), "v1.1.0", "")
+		if err != nil {
+			t.Fatalf("Changelog after cache expiry failed: %v", err)
+		}
+		if fetchCount != 2 {
+			t.Fatalf("expected refetch after 15m cache expiry (fetchCount=2), got %d", fetchCount)
+		}
+		if respExpired.ToVersion != "v1.4.0" || len(respExpired.Items) != 3 || respExpired.Items[0].Version != "v1.4.0" || respExpired.Items[2].Version != "v1.2.0" {
+			t.Fatalf("unexpected expired-cache changelog: %+v", respExpired)
+		}
+
+		// from >= to returns empty non-nil Items slice.
+		respSame, err := svc.Changelog(context.Background(), "v1.4.0", "v1.4.0")
+		if err != nil {
+			t.Fatalf("Changelog from==to failed: %v", err)
+		}
+		if respSame.Items == nil || len(respSame.Items) != 0 {
+			t.Fatalf("expected non-nil empty Items for from==to, got %#v", respSame.Items)
+		}
+	})
 }

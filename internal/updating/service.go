@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -32,10 +33,12 @@ type Service struct {
 	wg          sync.WaitGroup
 	closed      bool
 	started     bool
-	options     sdk.Options
-	state       sdk.State
-	downloadURL string
-	dir         string
+	options          sdk.Options
+	state            sdk.State
+	downloadURL      string
+	cachedReleases   []sdk.ReleaseNoteEntry
+	cachedReleasesAt time.Time
+	dir              string
 	client      *http.Client
 	backup      Backup
 	publish     func(string, any)
@@ -149,6 +152,7 @@ func (s *Service) Status() sdk.State {
 	state := s.state
 	if state.Release != nil {
 		release := *state.Release
+		release.Changelog = slices.Clone(release.Changelog)
 		state.Release = &release
 	}
 	return state
@@ -201,11 +205,179 @@ type remoteAsset struct {
 	Digest string `json:"digest"`
 }
 type remoteRelease struct {
-	Tag        string        `json:"tag_name"`
-	Draft      bool          `json:"draft"`
-	Prerelease bool          `json:"prerelease"`
-	Body       string        `json:"body"`
-	Assets     []remoteAsset `json:"assets"`
+	Tag         string        `json:"tag_name"`
+	Name        string        `json:"name"`
+	Draft       bool          `json:"draft"`
+	Prerelease  bool          `json:"prerelease"`
+	Body        string        `json:"body"`
+	PublishedAt time.Time     `json:"published_at"`
+	Assets      []remoteAsset `json:"assets"`
+}
+
+func truncateNotes(body string) string {
+	if len(body) > 64000 {
+		return strings.ToValidUTF8(body[:64000], "")
+	}
+	return body
+}
+
+func (s *Service) isEligibleRelease(candidate *remoteRelease) bool {
+	v := normalized(candidate.Tag)
+	return !candidate.Draft && semver.IsValid(v) && (s.options.Prereleases || (!candidate.Prerelease && semver.Prerelease(v) == ""))
+}
+
+func (s *Service) toReleaseNoteEntry(r *remoteRelease) sdk.ReleaseNoteEntry {
+	return sdk.ReleaseNoteEntry{
+		Version:     r.Tag,
+		Name:        r.Name,
+		URL:         "https://github.com/" + s.options.Repository + "/releases/tag/" + url.PathEscape(r.Tag),
+		Notes:       truncateNotes(r.Body),
+		PublishedAt: r.PublishedAt,
+	}
+}
+
+func sortReleaseEntriesDesc(entries []sdk.ReleaseNoteEntry) {
+	slices.SortFunc(entries, func(a, b sdk.ReleaseNoteEntry) int {
+		if c := semver.Compare(normalized(b.Version), normalized(a.Version)); c != 0 {
+			return c
+		}
+		return strings.Compare(b.Version, a.Version)
+	})
+}
+
+func filterChangelogEntries(entries []sdk.ReleaseNoteEntry, fromVersion, toVersion string, limit int) []sdk.ReleaseNoteEntry {
+	normTo := normalized(toVersion)
+	hasFrom := fromVersion != ""
+	var normFrom string
+	if hasFrom {
+		normFrom = normalized(fromVersion)
+	}
+	out := make([]sdk.ReleaseNoteEntry, 0, len(entries))
+	for _, entry := range entries {
+		v := normalized(entry.Version)
+		if semver.Compare(v, normTo) > 0 {
+			continue
+		}
+		if hasFrom && semver.Compare(v, normFrom) <= 0 {
+			continue
+		}
+		out = append(out, entry)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
+func (s *Service) decodeReleases(data []byte) ([]remoteRelease, []sdk.ReleaseNoteEntry, error) {
+	var releases []remoteRelease
+	if json.Unmarshal(data, &releases) != nil {
+		return nil, nil, fault.New("INVALID_RESPONSE", "Release 数据无效")
+	}
+	entries := make([]sdk.ReleaseNoteEntry, 0, len(releases))
+	for i := range releases {
+		candidate := &releases[i]
+		if !s.isEligibleRelease(candidate) {
+			continue
+		}
+		entries = append(entries, s.toReleaseNoteEntry(candidate))
+	}
+	sortReleaseEntriesDesc(entries)
+	return releases, entries, nil
+}
+
+func (s *Service) cacheReleases(entries []sdk.ReleaseNoteEntry) {
+	s.mu.Lock()
+	s.cachedReleases = slices.Clone(entries)
+	s.cachedReleasesAt = time.Now().UTC()
+	s.mu.Unlock()
+}
+
+func (s *Service) fetchReleaseEntries(ctx context.Context) ([]sdk.ReleaseNoteEntry, error) {
+	data, err := s.get(ctx, "https://api.github.com/repos/"+s.options.Repository+"/releases?per_page=100", 8<<20)
+	if err != nil {
+		return nil, err
+	}
+	_, entries, err := s.decodeReleases(data)
+	if err != nil {
+		return nil, err
+	}
+	s.cacheReleases(entries)
+	return entries, nil
+}
+
+// Changelog returns aggregated release notes for versions strictly greater than
+// fromVersion and less than or equal to toVersion, sorted descending by SemVer.
+func (s *Service) Changelog(ctx context.Context, fromVersion, toVersion string) (sdk.ChangelogResponse, error) {
+	fromVersion = strings.TrimSpace(fromVersion)
+	toVersion = strings.TrimSpace(toVersion)
+
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return sdk.ChangelogResponse{}, fault.New("UNAVAILABLE", "更新服务已停止")
+	}
+	if toVersion == "" {
+		if s.state.Release != nil && s.state.Release.Version != "" {
+			toVersion = s.state.Release.Version
+		} else {
+			toVersion = s.options.CurrentVersion
+		}
+	}
+	if fromVersion != "" && !semver.IsValid(normalized(fromVersion)) {
+		s.mu.Unlock()
+		return sdk.ChangelogResponse{}, fault.New("INVALID_INPUT", "原版本号无效")
+	}
+	if !semver.IsValid(normalized(toVersion)) {
+		s.mu.Unlock()
+		return sdk.ChangelogResponse{}, fault.New("INVALID_INPUT", "目标版本号无效")
+	}
+	if fromVersion != "" && semver.Compare(normalized(fromVersion), normalized(toVersion)) >= 0 {
+		s.mu.Unlock()
+		return sdk.ChangelogResponse{
+			Repository:  s.options.Repository,
+			FromVersion: fromVersion,
+			ToVersion:   toVersion,
+			Items:       []sdk.ReleaseNoteEntry{},
+		}, nil
+	}
+
+	var entries []sdk.ReleaseNoteEntry
+	useCache := !s.cachedReleasesAt.IsZero() && time.Since(s.cachedReleasesAt) < 15*time.Minute
+	if useCache {
+		entries = slices.Clone(s.cachedReleases)
+	} else {
+		s.wg.Add(1)
+	}
+	s.mu.Unlock()
+
+	if !useCache {
+		defer s.wg.Done()
+		reqCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		stop := context.AfterFunc(s.ctx, cancel)
+		defer stop()
+		var err error
+		entries, err = s.fetchReleaseEntries(reqCtx)
+		if err != nil {
+			return sdk.ChangelogResponse{}, err
+		}
+	}
+
+	limit := 0
+	if fromVersion == "" {
+		limit = 20
+	}
+	items := filterChangelogEntries(entries, fromVersion, toVersion, limit)
+	if items == nil {
+		items = []sdk.ReleaseNoteEntry{}
+	}
+	return sdk.ChangelogResponse{
+		Repository:  s.options.Repository,
+		FromVersion: fromVersion,
+		ToVersion:   toVersion,
+		Items:       items,
+	}, nil
 }
 
 func (s *Service) check(ctx context.Context) (sdk.Release, string, error) {
@@ -213,30 +385,36 @@ func (s *Service) check(ctx context.Context) (sdk.Release, string, error) {
 	if err != nil {
 		return sdk.Release{}, "", err
 	}
-	var releases []remoteRelease
-	if json.Unmarshal(data, &releases) != nil {
-		return sdk.Release{}, "", fault.New("INVALID_RESPONSE", "Release 数据无效")
+	releases, entries, err := s.decodeReleases(data)
+	if err != nil {
+		return sdk.Release{}, "", err
 	}
+	s.cacheReleases(entries)
 	var selected *remoteRelease
 	for i := range releases {
 		candidate := &releases[i]
-		v := normalized(candidate.Tag)
-		if candidate.Draft || !semver.IsValid(v) || (!s.options.Prereleases && (candidate.Prerelease || semver.Prerelease(v) != "")) {
+		if !s.isEligibleRelease(candidate) {
 			continue
 		}
-		if selected == nil || semver.Compare(v, normalized(selected.Tag)) > 0 {
+		if selected == nil || semver.Compare(normalized(candidate.Tag), normalized(selected.Tag)) > 0 {
 			selected = candidate
 		}
 	}
 	if selected == nil {
 		return sdk.Release{}, "", fault.New("UPDATE_UNAVAILABLE", "没有可用的语义化版本 Release")
 	}
-	notes := selected.Body
-	if len(notes) > 64000 {
-		notes = strings.ToValidUTF8(notes[:64000], "")
+	available := semver.Compare(normalized(selected.Tag), normalized(s.options.CurrentVersion)) > 0
+	var changelog []sdk.ReleaseNoteEntry
+	if available {
+		changelog = filterChangelogEntries(entries, s.options.CurrentVersion, selected.Tag, 0)
 	}
-	release := sdk.Release{Version: selected.Tag, URL: "https://github.com/" + s.options.Repository + "/releases/tag/" + url.PathEscape(selected.Tag), Notes: notes,
-		Available: semver.Compare(normalized(selected.Tag), normalized(s.options.CurrentVersion)) > 0}
+	release := sdk.Release{
+		Version:   selected.Tag,
+		URL:       "https://github.com/" + s.options.Repository + "/releases/tag/" + url.PathEscape(selected.Tag),
+		Notes:     truncateNotes(selected.Body),
+		Changelog: changelog,
+		Available: available,
+	}
 	wanted := strings.ReplaceAll(s.options.AssetName, "{version}", strings.TrimPrefix(selected.Tag, "v"))
 	release.AssetName = wanted
 	if !assetName.MatchString(wanted) {
