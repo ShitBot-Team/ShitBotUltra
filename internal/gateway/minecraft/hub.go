@@ -167,9 +167,6 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	welcome := bridge.Welcome{ProtocolVersion: bridge.Version, SessionID: securefs.ID(), ServerTime: time.Now().UTC(), HeartbeatSeconds: 20, MaxMessageBytes: maxMessage, ResumeSequence: s.cursor, SnapshotRequired: s.snapshotRequired}
-	if err := s.write(ctx, "control", "welcome", "", welcome, nil); err != nil {
-		return
-	}
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
@@ -177,7 +174,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	h.clients[node.ID] = s
 	h.mu.Unlock()
-	h.handler.GameConnected(ctx, node, hello.BootID)
+	connected := false
 	defer func() {
 		cancel()
 		_ = conn.CloseNow()
@@ -186,10 +183,17 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			delete(h.clients, node.ID)
 		}
 		h.mu.Unlock()
-		cleanupCtx, done := context.WithTimeout(context.Background(), 5*time.Second)
-		defer done()
-		h.handler.GameDisconnected(cleanupCtx, node, hello.BootID)
+		if connected {
+			cleanupCtx, done := context.WithTimeout(context.Background(), 5*time.Second)
+			defer done()
+			h.handler.GameDisconnected(cleanupCtx, node, hello.BootID)
+		}
 	}()
+	if err := s.write(ctx, "control", "welcome", "", welcome, nil); err != nil {
+		return
+	}
+	connected = true
+	h.handler.GameConnected(ctx, node, hello.BootID)
 	var workers sync.WaitGroup
 	workers.Add(3)
 	go func() { defer workers.Done(); s.process() }()
