@@ -1,6 +1,12 @@
 import { scopedClient } from '@/api/client';
 import { esc } from '@/utils/format';
-import type { Player } from '@/types/api';
+import type {
+  PasswordResetOutcome,
+  PasswordResetRecord,
+  PasswordResetTriggerPayload,
+  Player,
+  PlayerEmailBinding,
+} from '@/types/api';
 
 export interface PlayerProfile {
   network_id: string;
@@ -57,6 +63,18 @@ export function playersAPI(signal?: AbortSignal) {
       call<PlayerInventorySnapshot>(
         'inventory?network_id=' + esc(network) + '&server_id=' + esc(server) + '&player_name=' + esc(name)
       ),
+    listPasswordResets: (network: string, limit = 20, offset = 0) =>
+      call<{ items: PasswordResetRecord[] }>(
+        `password-resets?network_id=${esc(network)}&limit=${limit}&offset=${offset}`
+      ),
+    triggerPasswordReset: (body: PasswordResetTriggerPayload) =>
+      call<PasswordResetOutcome>('password-resets', { method: 'POST', body }),
+    listRecoveryEmails: (network: string, limit = 200, offset = 0) =>
+      call<{ items: PlayerEmailBinding[] }>(
+        `password-resets/emails?network_id=${esc(network)}&limit=${limit}&offset=${offset}`
+      ),
+    setRecoveryEmail: (body: { network_id: string; player_name: string; email: string }) =>
+      call<{ saved: boolean }>('password-resets/emails', { method: 'PUT', body }),
   };
 }
 

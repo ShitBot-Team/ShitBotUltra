@@ -7,14 +7,19 @@ import {
   Check,
   ChevronRight,
   Clock,
+  Copy,
   Download,
   Eye,
   EyeOff,
+  Globe,
   Image,
   Info,
+  KeyRound,
   LayoutGrid,
   Link2,
+  Lock,
   LogOut,
+  Mail,
   Menu,
   Moon,
   PanelLeftClose,
@@ -27,10 +32,12 @@ import {
   Server,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Terminal,
   TriangleAlert,
   Users,
+  Wifi,
   X,
 } from '@lucide/vue';
 
@@ -65,7 +72,14 @@ export type IconName =
   | 'add'
   | 'eye'
   | 'eyeOff'
-  | 'alert';
+  | 'alert'
+  | 'sparkles'
+  | 'globe'
+  | 'lock'
+  | 'key'
+  | 'mail'
+  | 'copy'
+  | 'wifi';
 
 const icons: Record<string, Component> = {
   dashboard: LayoutGrid,
@@ -99,6 +113,13 @@ const icons: Record<string, Component> = {
   eye: Eye,
   eyeOff: EyeOff,
   alert: TriangleAlert,
+  sparkles: Sparkles,
+  globe: Globe,
+  lock: Lock,
+  key: KeyRound,
+  mail: Mail,
+  copy: Copy,
+  wifi: Wifi,
 };
 
 const props = withDefaults(

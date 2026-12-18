@@ -25,6 +25,7 @@ export interface StatusInfo {
   state?: string;
   version?: string;
   default_admin_token?: boolean;
+  has_custom_admin_token?: boolean;
   public_listener?: boolean;
   started_at?: string;
   uptime_seconds?: number;
@@ -66,20 +67,125 @@ export interface RenderingRuntimeState {
   browser_version?: string;
 }
 
+export interface ReleaseNoteEntry {
+  version: string;
+  name?: string;
+  url: string;
+  notes: string;
+  published_at?: string;
+}
+
+export interface ChangelogResponse {
+  repository: string;
+  from_version: string;
+  to_version: string;
+  items: ReleaseNoteEntry[];
+}
+
+export interface UpdateRelease {
+  version: string;
+  url: string;
+  notes: string;
+  changelog?: ReleaseNoteEntry[];
+  asset_name: string;
+  size: number;
+  sha256: string;
+  available: boolean;
+}
+
 export interface UpdateState {
   enabled: boolean;
-  phase?: string;
-  current_version?: string;
-  latest_version?: string;
-  available?: boolean;
-  message?: string;
+  can_install: boolean;
+  repository: string;
+  current_version: string;
+  phase: string;
+  task_id?: string;
   checked_at?: string;
-  sha256?: string;
-  error?: string;
-  release_url?: string;
-  release_notes?: string;
-  asset_name?: string;
-  asset_size?: number;
+  release?: UpdateRelease;
+  last_error?: string;
+  backup?: string;
+}
+
+export type NetworkAccessMode = 'loopback' | 'lan' | 'public';
+
+export interface NetworkAccessState {
+  listen: string;
+  mode: NetworkAccessMode;
+  allowed_hosts: string[];
+  allow_insecure_remote: boolean;
+  tls_configured: boolean;
+  has_custom_admin_token: boolean;
+  restart_required: boolean;
+}
+
+export interface NetworkAccessUpdatePayload {
+  mode: NetworkAccessMode;
+  listen?: string;
+  allowed_hosts?: string[];
+  allow_insecure_remote?: boolean;
+  new_token?: string;
+}
+
+export interface PasswordResetRecord {
+  id: string;
+  network_id: string;
+  node_id: string;
+  player_name: string;
+  actor?: Identity;
+  delivery_mode: string;
+  status: string;
+  require_force_change: boolean;
+  error_code?: string;
+  message?: string;
+  created_at: string;
+  completed_at: string;
+}
+
+export interface PlayerEmailBinding {
+  network_id: string;
+  player_name: string;
+  email: string;
+  updated_at: string;
+}
+
+export interface PasswordResetTriggerPayload {
+  network_id: string;
+  node_id?: string;
+  player_name: string;
+  new_password?: string;
+  delivery_mode?: string;
+  require_force_change?: boolean;
+  reason?: string;
+  change_only?: boolean;
+}
+
+export interface PasswordResetOutcome {
+  record_id: string;
+  network_id: string;
+  node_id: string;
+  player_name: string;
+  execution_mode: string;
+  delivery_mode: string;
+  delivered_via: string[];
+  warnings?: string[];
+  require_force_change: boolean;
+  force_change_applied?: boolean;
+  plugin?: string;
+  generated_password?: string;
+}
+
+export interface SMTPTestPayload {
+  host: string;
+  port: number;
+  security: string;
+  username: string;
+  password?: string;
+  password_ref?: string;
+  from_address: string;
+  from_name: string;
+  recipient_domain: string;
+  allow_insecure_remote?: boolean;
+  test_recipient?: string;
 }
 
 export interface AppEvent<T = unknown> {
@@ -248,6 +354,9 @@ export type CollectionRecord =
 
 export interface SessionState {
   authenticated: boolean;
+  tokenlessLocalhost: boolean;
+  autoConnecting: boolean;
+  autoConnectError: string;
   mustChangeToken: boolean;
   publicListener: boolean;
   status: StatusInfo;
@@ -362,6 +471,8 @@ export interface DatabaseTestResult {
 export interface AppContext {
   state: SessionState;
   login: (credential: string) => Promise<void>;
+  autoConnectLocalhost: () => Promise<boolean>;
+  applyAdminToken: (newToken: string) => Promise<void>;
   changeAdminToken: (newToken: string, generate?: boolean) => Promise<string>;
   logout: () => void;
   refresh: () => Promise<void>;

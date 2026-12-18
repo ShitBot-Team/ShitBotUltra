@@ -9,7 +9,16 @@ export interface RenderResult { resource_id: string; mime: 'image/png' | 'image/
 export interface ErrorResponse { error: { code: string; message: string } }
 
 // Configuration editors use one revision shared with the YAML source editor.
-export type NodeAction = 'chat.send' | 'player.kick' | 'command.execute' | 'inventory.read' | 'tps.read' | 'permission.check' | 'placeholder.resolve';
+export type NodeAction =
+  | 'chat.send'
+  | 'player.kick'
+  | 'command.execute'
+  | 'inventory.read'
+  | 'tps.read'
+  | 'permission.check'
+  | 'placeholder.resolve'
+  | 'password.reset'
+  | 'password.change';
 export interface BotConnectionConfig {
   id: string; type: string; enabled: boolean; endpoint: string; token: string;
   account_id: string; allow_insecure_remote: boolean; options?: Record<string, unknown>;
@@ -56,11 +65,38 @@ export interface RenderingConfig {
   browser_path: string; browser_version: string; concurrency: number; queue_size: number; timeout_seconds: number;
   online_template: string; profile_template: string; inventory_template: string; performance_template: string;
 }
+export interface SMTPConfig {
+  enabled: boolean;
+  host: string;
+  port: number;
+  security: 'ssl' | 'starttls' | 'none' | string;
+  username: string;
+  password: string;
+  from_address: string;
+  from_name: string;
+  recipient_domain: string;
+  subject_template?: string;
+  body_template?: string;
+  allow_insecure_remote?: boolean;
+}
+export interface PasswordResetConfig {
+  enabled: boolean;
+  cooldown_seconds: number;
+  temporary_password_length: number;
+  allow_custom_password: boolean;
+  require_force_change: boolean;
+  delivery_mode: 'auto' | 'private_message' | 'email' | 'both' | 'reply' | 'admin' | string;
+  execution_mode: 'auto' | 'bridge' | 'command' | string;
+  command_template: string;
+  target_node_id?: string;
+  smtp: SMTPConfig;
+}
 export interface ConfigurationSections {
   database?: DatabaseConfig; server_groups?: ServerGroupConfig[] | null;
   connections: BotConnectionConfig[] | null; nodes: GameNodeConfig[] | null;
   routes: MessageRouteConfig[] | null; commands: CommandConfig[] | null;
   tasks: TaskConfig[]; binding: BindingConfig; rendering: RenderingConfig;
+  password_reset?: PasswordResetConfig;
 }
 export interface Configuration extends ConfigurationSections {
   config_version: 1; webui: boolean; inventory_retention_days: number;
@@ -71,6 +107,7 @@ export interface ConfigSectionPatch {
   database?: DatabaseConfig; server_groups?: ServerGroupConfig[];
   connections?: BotConnectionConfig[]; nodes?: GameNodeConfig[]; routes?: MessageRouteConfig[]; commands?: CommandConfig[];
   tasks?: TaskConfig[]; binding?: Partial<BindingConfig>; rendering?: Partial<RenderingConfig>;
+  password_reset?: PasswordResetConfig;
 }
 export interface ServerPerformanceMetrics {
   measured_at: string;

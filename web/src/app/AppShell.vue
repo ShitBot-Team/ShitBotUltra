@@ -1,12 +1,26 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, shallowRef, watch, type Component } from 'vue';
+import { coreAPI } from '@/api/core';
 import AppIcon from '@/components/AppIcon.vue';
 import UiBadge from '@/components/UiBadge.vue';
 import UiField from '@/components/UiField.vue';
 import UiModal from '@/components/UiModal.vue';
+import WhatsChangedModal from '@/components/WhatsChangedModal.vue';
 import { useTheme } from '@/composables/useTheme';
 import { findRoute, groups, routes, type RouteDef } from './routes';
-import type { AppContext } from '@/types/api';
+import type { AppContext, ReleaseNoteEntry } from '@/types/api';
+
+const COMPACT_KEY = 'sbu.sidebar.compact';
+const LAST_SEEN_VERSION_KEY = 'sbu.lastSeenCoreVersion';
+const SEMVER_PATTERN = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+function loadCompactPref(): boolean {
+  try {
+    return localStorage.getItem(COMPACT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 const props = defineProps<{
   context: AppContext;
@@ -32,11 +46,20 @@ const state = reactive<{
   tokenReveal: boolean;
   changedNotice: string;
   tasksOpen: boolean;
+  appearanceOpen: boolean;
+  whatsChangedOpen: boolean;
+  whatsChangedLoading: boolean;
+  whatsChangedError: string;
+  whatsChangedFrom: string;
+  whatsChangedTo: string;
+  whatsChangedRepo: string;
+  whatsChangedItems: ReleaseNoteEntry[];
+  whatsChangedFallback: string;
 }>({
   route: findRoute('overview')!,
   search: '',
   collapsed: {},
-  compact: false,
+  compact: loadCompactPref(),
   mobile: false,
   narrow: viewport.matches,
   error: '',
@@ -48,11 +71,21 @@ const state = reactive<{
   tokenReveal: false,
   changedNotice: '',
   tasksOpen: false,
+  appearanceOpen: false,
+  whatsChangedOpen: false,
+  whatsChangedLoading: false,
+  whatsChangedError: '',
+  whatsChangedFrom: '',
+  whatsChangedTo: '',
+  whatsChangedRepo: '',
+  whatsChangedItems: [],
+  whatsChangedFallback: '',
 });
 
 const page = shallowRef<Component | null>(null);
 let navigation = 0;
 let disposed = false;
+let lastCheckedVersion = '';
 
 const matchedRoutes = computed(() => {
   const query = state.search.trim().toLowerCase();
@@ -76,9 +109,11 @@ const currentGroupLabel = computed(
 
 const running = computed(() => ctx.state.status.state === 'running');
 const bt = computed(() => ctx.state.browser?.task || { phase: 'idle', progress: 0 });
-const up = computed(() => ctx.state.updates || {});
+const up = computed(() => ctx.state.updates);
+const updateAvailable = computed(() => !!up.value.release?.available);
+const updateLatestVersion = computed(() => up.value.release?.version || '');
 const browserBusy = computed(() => ['downloading', 'extracting', 'probing'].includes(bt.value.phase));
-const updateBusy = computed(() => ['checking', 'downloading', 'verifying', 'staging', 'applying'].includes(up.value.phase || ''));
+const updateBusy = computed(() => ['checking', 'downloading', 'handing_off'].includes(up.value.phase || ''));
 const activeCount = computed(() => (browserBusy.value ? 1 : 0) + (updateBusy.value ? 1 : 0));
 const taskButtonLabel = computed(() =>
   browserBusy.value
@@ -87,6 +122,19 @@ const taskButtonLabel = computed(() =>
       ? '系统更新中'
       : '任务中心'
 );
+
+function setCompact(next: boolean) {
+  state.compact = next;
+  try {
+    localStorage.setItem(COMPACT_KEY, state.compact ? '1' : '0');
+  } catch {
+    /* ignore storage unavailable */
+  }
+}
+
+function toggleCompact() {
+  setCompact(!state.compact);
+}
 
 function browserPhaseLabel(phase?: string): string {
   const labels: Record<string, string> = {
@@ -112,7 +160,7 @@ function closeMenu() {
 }
 
 async function focusSearch() {
-  state.compact = false;
+  setCompact(false);
   if (state.narrow) state.mobile = true;
   await nextTick();
   document.getElementById('nav-search')?.focus();
@@ -154,6 +202,7 @@ async function navigate(id: string, fromHash = false) {
     state.route = route;
     state.mobile = false;
     state.tasksOpen = false;
+    state.appearanceOpen = false;
     if (location.hash !== '#/' + id) history.pushState(null, '', '#/' + id);
     document.title = route.title + ' · ShitBotUltra';
     await nextTick();
@@ -195,6 +244,9 @@ function onKeydown(event: KeyboardEvent) {
   } else if (event.key === 'Escape' && state.tasksOpen) {
     event.preventDefault();
     state.tasksOpen = false;
+  } else if (event.key === 'Escape' && state.appearanceOpen) {
+    event.preventDefault();
+    state.appearanceOpen = false;
   } else if (event.key === 'Tab' && state.mobile && state.narrow) {
     const elements = Array.from(
       document.querySelectorAll<HTMLElement>(
@@ -218,7 +270,95 @@ function onKeydown(event: KeyboardEvent) {
 const onDocClick = (event: MouseEvent) => {
   const target = event.target as HTMLElement | null;
   if (state.tasksOpen && !target?.closest?.('.topbar-task-wrap')) state.tasksOpen = false;
+  if (state.appearanceOpen && !target?.closest?.('.topbar-appearance-wrap')) state.appearanceOpen = false;
 };
+
+async function checkCoreVersionChangelog(rawVersion?: string) {
+  const current = (rawVersion || '').trim();
+  if (!current || lastCheckedVersion === current) return;
+  let lastSeen = '';
+  try {
+    lastSeen = (localStorage.getItem(LAST_SEEN_VERSION_KEY) || '').trim();
+  } catch {
+    /* ignore */
+  }
+  if (lastSeen === current) {
+    lastCheckedVersion = current;
+    return;
+  }
+  const currentIsSemver = SEMVER_PATTERN.test(current);
+  if (!currentIsSemver && !lastSeen) {
+    return;
+  }
+  lastCheckedVersion = current;
+
+  const fromParam = SEMVER_PATTERN.test(lastSeen) ? lastSeen : '';
+  state.whatsChangedFrom = fromParam || lastSeen;
+  state.whatsChangedTo = current;
+  state.whatsChangedRepo = ctx.state.updates?.repository || '';
+  state.whatsChangedError = '';
+  state.whatsChangedFallback = '';
+  state.whatsChangedItems = [];
+
+  if (!currentIsSemver) {
+    if (lastSeen) {
+      state.whatsChangedFallback = `Core 版本已从 ${lastSeen} 变更为 ${current}。`;
+      state.whatsChangedOpen = true;
+    }
+    return;
+  }
+
+  state.whatsChangedLoading = true;
+  try {
+    const res = await coreAPI().updateChangelog(fromParam, current);
+    if (disposed) return;
+    const items = Array.isArray(res.items) ? res.items : [];
+    state.whatsChangedItems = items;
+    state.whatsChangedFrom = res.from_version || fromParam || lastSeen;
+    state.whatsChangedTo = res.to_version || current;
+    state.whatsChangedRepo = res.repository || state.whatsChangedRepo;
+    if (items.length > 0) {
+      state.whatsChangedOpen = true;
+    } else if (lastSeen) {
+      state.whatsChangedFallback = `Core 已从 ${lastSeen} 更新至 ${current}。当前宿主未启用在线更新源或暂无发行说明。`;
+      state.whatsChangedOpen = true;
+    } else {
+      try {
+        localStorage.setItem(LAST_SEEN_VERSION_KEY, current);
+      } catch {
+        /* ignore */
+      }
+    }
+  } catch {
+    if (disposed) return;
+    if (lastSeen) {
+      state.whatsChangedFallback = `Core 已从 ${lastSeen} 更新至 ${current}（无法拉取在线更新日志，请前往版本与更新页面查看）。`;
+      state.whatsChangedOpen = true;
+    }
+  } finally {
+    if (!disposed) state.whatsChangedLoading = false;
+  }
+}
+
+function acknowledgeWhatsChanged() {
+  const ver = (state.whatsChangedTo || ctx.state.status.version || '').trim();
+  if (ver) {
+    try {
+      localStorage.setItem(LAST_SEEN_VERSION_KEY, ver);
+    } catch {
+      /* ignore */
+    }
+  }
+  state.whatsChangedOpen = false;
+}
+
+watch(
+  () => ctx.state.status.version,
+  version => {
+    void checkCoreVersionChangelog(version);
+  },
+  { immediate: true }
+);
 
 onMounted(() => {
   ctx.setNavigate(navigate);
@@ -383,7 +523,7 @@ function copyChangedToken() {
           :title="state.compact ? '展开导航' : '收起导航'"
           :aria-label="state.compact ? '展开导航' : '收起导航'"
           :aria-expanded="!state.compact"
-          @click="state.compact = !state.compact"
+          @click="toggleCompact"
         >
           <AppIcon :name="state.compact ? 'expand' : 'collapse'" :size="18" />
         </button>
@@ -404,12 +544,31 @@ function copyChangedToken() {
           >
             <AppIcon name="menu" />
           </button>
+          <button
+            class="icon-button topbar-collapse"
+            type="button"
+            :title="state.compact ? '展开侧边栏' : '收起侧边栏'"
+            :aria-label="state.compact ? '展开侧边栏' : '收起侧边栏'"
+            :aria-expanded="!state.compact"
+            @click="toggleCompact"
+          >
+            <AppIcon :name="state.compact ? 'expand' : 'collapse'" :size="18" />
+          </button>
           <span>{{ currentGroupLabel }}</span>
           <AppIcon name="chevron" :size="14" />
           <strong>{{ state.route.title }}</strong>
         </div>
 
         <div class="topbar-actions">
+          <button
+            type="button"
+            class="topbar-listener-pill"
+            :title="ctx.state.publicListener ? '当前非本机监听，点击配置局域网/公网与主机白名单' : '当前仅本机回环监听，点击可切换局域网或公网访问'"
+            @click="navigate('config')"
+          >
+            <AppIcon :name="ctx.state.publicListener ? 'globe' : 'lock'" :size="13" />
+            <span>{{ ctx.state.publicListener ? '远程监听' : '仅本机' }}</span>
+          </button>
           <UiBadge :tone="ctx.state.streamState === '已连接' ? 'success' : 'warning'">
             {{ ctx.state.streamState === '已连接' ? '事件流已连接' : ctx.state.streamState }}
           </UiBadge>
@@ -456,12 +615,12 @@ function copyChangedToken() {
               <div class="topbar-popover-item">
                 <div class="topbar-popover-row">
                   <strong>Core 软件更新</strong>
-                  <UiBadge :tone="up.available ? 'accent' : ''">
-                    {{ up.available ? `发现新版本 ${up.latest_version}` : up.phase || '空闲' }}
+                  <UiBadge :tone="up.last_error ? 'danger' : updateAvailable ? 'accent' : ''">
+                    {{ updateAvailable ? `发现新版本 ${updateLatestVersion}` : up.phase || '空闲' }}
                   </UiBadge>
                 </div>
                 <p class="muted">
-                  {{ up.message || (up.current_version ? `当前版本 ${up.current_version}` : '暂无后台更新任务') }}
+                  {{ up.last_error ? `最后错误：${up.last_error}` : (up.current_version ? `当前版本 ${up.current_version}` : '暂无后台更新任务') }}
                 </p>
                 <button
                   class="text-link"
@@ -493,6 +652,63 @@ function copyChangedToken() {
           >
             <AppIcon :name="theme.state.value === 'dark' ? 'sun' : 'moon'" :size="18" />
           </button>
+          <div class="topbar-appearance-wrap">
+            <button
+              :class="['icon-button', state.appearanceOpen && 'active']"
+              type="button"
+              title="外观与毛玻璃模糊设置"
+              aria-label="外观与毛玻璃模糊设置"
+              :aria-expanded="state.appearanceOpen"
+              @click="state.appearanceOpen = !state.appearanceOpen; state.tasksOpen = false"
+            >
+              <AppIcon name="sparkles" :size="18" />
+            </button>
+            <div v-if="state.appearanceOpen" class="topbar-popover appearance-popover" role="dialog" aria-label="外观与毛玻璃设置">
+              <div class="topbar-popover-head">
+                <strong>外观与毛玻璃质感</strong>
+                <UiBadge tone="accent">{{ theme.state.value === 'dark' ? '深色' : '浅色' }}</UiBadge>
+              </div>
+              <div class="theme-switch-pills">
+                <button
+                  type="button"
+                  :class="['group-tab', theme.state.value === 'light' && 'active']"
+                  @click="theme.setTheme('light')"
+                >
+                  <AppIcon name="sun" :size="14" />
+                  浅色玻璃
+                </button>
+                <button
+                  type="button"
+                  :class="['group-tab', theme.state.value === 'dark' && 'active']"
+                  @click="theme.setTheme('dark')"
+                >
+                  <AppIcon name="moon" :size="14" />
+                  深色玻璃
+                </button>
+              </div>
+              <label class="blur-control">
+                <div class="topbar-popover-row">
+                  <strong>背景模糊度 (Blur)</strong>
+                  <UiBadge>{{ theme.state.blur }} px</UiBadge>
+                </div>
+                <input
+                  type="range"
+                  class="glass-range"
+                  min="0"
+                  max="32"
+                  step="2"
+                  :value="theme.state.blur"
+                  aria-label="毛玻璃模糊度"
+                  @input="event => theme.setBlur(Number((event.target as HTMLInputElement).value))"
+                >
+                <div class="blur-scale muted">
+                  <span>0px 通透</span>
+                  <span>14px 默认</span>
+                  <span>32px 磨砂</span>
+                </div>
+              </label>
+            </div>
+          </div>
           <button
             class="icon-button topbar-about"
             type="button"
@@ -549,9 +765,9 @@ function copyChangedToken() {
     </div>
 
     <UiModal
-      v-if="ctx.state.mustChangeToken"
+      v-if="ctx.state.publicListener && ctx.state.mustChangeToken"
       title="安全设置：修改默认管理员 Token"
-      :subtitle="ctx.state.publicListener ? '检测到当前正在非本机地址监听（开放公网），必须立即更换默认 Token（admin123）。' : '首次进入 WebUI 必须修改默认管理员 Token（admin123），以保护管理接口安全。'"
+      subtitle="检测到当前正在非本机地址监听（开放局域网或公网），必须立即更换默认 Token（admin123）。"
       size="sm"
       :dismissible="false"
       :busy="state.tokenBusy"
@@ -595,5 +811,19 @@ function copyChangedToken() {
         </button>
       </template>
     </UiModal>
+
+    <WhatsChangedModal
+      v-if="state.whatsChangedOpen && !(ctx.state.publicListener && ctx.state.mustChangeToken)"
+      :from-version="state.whatsChangedFrom"
+      :to-version="state.whatsChangedTo"
+      :repository="state.whatsChangedRepo"
+      :items="state.whatsChangedItems"
+      :loading="state.whatsChangedLoading"
+      :error="state.whatsChangedError"
+      :fallback-message="state.whatsChangedFallback"
+      acknowledge-label="我知道了"
+      @acknowledge="acknowledgeWhatsChanged"
+      @close="state.whatsChangedOpen = false"
+    />
   </div>
 </template>

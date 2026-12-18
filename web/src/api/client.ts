@@ -38,8 +38,25 @@ export function onUnauthorized(callback: () => void): void {
 
 export const sessionGeneration = (): number => generation;
 
+function parseEtag(raw: string | null): string {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (typeof parsed === 'string') return parsed;
+    } catch {
+      return trimmed.slice(1, -1);
+    }
+  }
+  return trimmed;
+}
+
 // Only relative paths under the same management origin may carry credentials.
-export async function request<T = unknown>(path: string, options: RequestOptions = {}): Promise<T> {
+export async function requestWithMeta<T = unknown>(
+  path: string,
+  options: RequestOptions = {}
+): Promise<{ data: T; etag: string }> {
   if (!path.startsWith('/api/v1/') || path.includes('\\')) {
     throw new ApiError('管理接口路径无效');
   }
@@ -54,8 +71,11 @@ export async function request<T = unknown>(path: string, options: RequestOptions
   try {
     const headers: Record<string, string> = {
       ...(options.headers || {}),
-      Authorization: 'Bearer ' + token
+      'X-SBU-Client': 'sbu-webui',
     };
+    if (token.trim() !== '') {
+      headers.Authorization = 'Bearer ' + token;
+    }
     let body: BodyInit | undefined;
     if (options.upload !== undefined) {
       body = options.upload;
@@ -105,7 +125,10 @@ export async function request<T = unknown>(path: string, options: RequestOptions
     if (epoch !== generation || controller.signal.aborted) {
       throw new DOMException('请求已取消', 'AbortError');
     }
-    return result as T;
+    return {
+      data: result as T,
+      etag: parseEtag(response.headers.get('ETag')),
+    };
   } catch (error) {
     if (error instanceof TypeError) {
       throw new ApiError(
@@ -119,6 +142,11 @@ export async function request<T = unknown>(path: string, options: RequestOptions
     pending.delete(controller);
     options.signal?.removeEventListener('abort', abort);
   }
+}
+
+export async function request<T = unknown>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { data } = await requestWithMeta<T>(path, options);
+  return data;
 }
 
 export function scopedClient(signal?: AbortSignal) {
@@ -147,8 +175,11 @@ export async function eventResponse(
 
   try {
     const headers: Record<string, string> = {
-      Authorization: 'Bearer ' + token
+      'X-SBU-Client': 'sbu-webui',
     };
+    if (token.trim() !== '') {
+      headers.Authorization = 'Bearer ' + token;
+    }
     if (lastID) headers['Last-Event-ID'] = lastID;
 
     const response = await fetch('/api/v1/events', {

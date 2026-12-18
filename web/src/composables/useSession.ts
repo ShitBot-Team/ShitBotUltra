@@ -1,5 +1,5 @@
 import { reactive } from 'vue';
-import { onUnauthorized, request, sessionGeneration, setToken } from '@/api/client';
+import { ApiError, onUnauthorized, request, sessionGeneration, setToken } from '@/api/client';
 import { coreAPI } from '@/api/core';
 import { stream } from '@/api/events';
 import type {
@@ -14,9 +14,18 @@ import type {
   WebUIState,
 } from '@/types/api';
 
-function initial(): SessionState {
+export function isLoopbackHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname.toLowerCase();
+  return host === 'localhost' || /^127\./.test(host) || host === '[::1]' || host === '::1';
+}
+
+function initial(autoConnecting = false): SessionState {
   return {
     authenticated: false,
+    tokenlessLocalhost: false,
+    autoConnecting,
+    autoConnectError: '',
     mustChangeToken: false,
     publicListener: false,
     status: {},
@@ -33,7 +42,13 @@ function initial(): SessionState {
       task: { phase: 'idle', progress: 0, downloaded_bytes: 0, total_bytes: 0 },
       sources: [],
     },
-    updates: { enabled: false },
+    updates: {
+      enabled: false,
+      can_install: false,
+      repository: '',
+      current_version: '',
+      phase: '',
+    },
     events: [],
     streamState: '未连接',
     restartRequired: false,
@@ -43,7 +58,7 @@ function initial(): SessionState {
 }
 
 export function createSession(): AppContext {
-  const state = reactive<SessionState>(initial());
+  const state = reactive<SessionState>(initial(isLoopbackHost()));
   let stopStream: () => void = () => {};
   let hooks: PageHooks | null = null;
   let navigateFn: (id: string, fromHash?: boolean) => Promise<void> | void = () => {};
@@ -165,6 +180,15 @@ export function createSession(): AppContext {
           state.restartRequired = !!data.restart_required;
           state.configurationError = '';
         }
+        if (event.type === 'admin_token.changed' && event.data) {
+          const data = event.data as { default_admin_token?: boolean; has_custom_admin_token?: boolean };
+          state.mustChangeToken = !!data.default_admin_token;
+          state.status = {
+            ...state.status,
+            default_admin_token: data.default_admin_token,
+            has_custom_admin_token: data.has_custom_admin_token,
+          };
+        }
         if (event.type === 'reset') {
           const epoch = sessionGeneration();
           refresh().catch(() => {
@@ -180,6 +204,8 @@ export function createSession(): AppContext {
   }
 
   async function login(credential: string) {
+    state.autoConnecting = false;
+    state.autoConnectError = '';
     setToken(credential.trim());
     const epoch = sessionGeneration();
     try {
@@ -190,20 +216,57 @@ export function createSession(): AppContext {
     }
     if (epoch !== sessionGeneration()) return;
     state.authenticated = true;
+    state.tokenlessLocalhost = false;
+    startEventStream();
+  }
+
+  async function autoConnectLocalhost(): Promise<boolean> {
+    if (!isLoopbackHost()) {
+      state.autoConnecting = false;
+      return false;
+    }
+    state.autoConnecting = true;
+    state.autoConnectError = '';
+    setToken('');
+    const epoch = sessionGeneration();
+    try {
+      await refresh();
+      if (epoch !== sessionGeneration()) return false;
+      state.authenticated = true;
+      state.tokenlessLocalhost = true;
+      state.autoConnecting = false;
+      startEventStream();
+      return true;
+    } catch (error) {
+      if (epoch === sessionGeneration()) logout();
+      state.autoConnecting = false;
+      if (error instanceof ApiError && error.status !== 401) {
+        state.autoConnectError = error.message;
+      } else if (error instanceof Error && error.name !== 'AbortError' && !(error instanceof ApiError && error.status === 401)) {
+        state.autoConnectError = error.message;
+      }
+      return false;
+    }
+  }
+
+  async function applyAdminToken(newToken: string): Promise<void> {
+    setToken(newToken.trim());
+    state.tokenlessLocalhost = false;
+    await refresh();
     startEventStream();
   }
 
   async function changeAdminToken(newToken: string, generate = false): Promise<string> {
     const result = await api.changeAdminToken(newToken, generate);
-    setToken(result.token);
-    await refresh();
-    startEventStream();
+    await applyAdminToken(result.token);
     return result.token;
   }
 
   return {
     state,
     login,
+    autoConnectLocalhost,
+    applyAdminToken,
     changeAdminToken,
     logout,
     refresh,

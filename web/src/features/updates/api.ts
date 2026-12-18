@@ -1,34 +1,21 @@
 import { scopedClient } from '@/api/client';
+import type { ChangelogResponse, ReleaseNoteEntry, UpdateRelease, UpdateState } from '@/types/api';
 
-export interface UpdateRelease {
-  version: string;
-  url: string;
-  notes: string;
-  asset_name: string;
-  size: number;
-  sha256: string;
-  available: boolean;
-}
-
-export interface HostUpdateState {
-  enabled: boolean;
-  can_install: boolean;
-  repository: string;
-  current_version: string;
-  phase: string;
-  task_id?: string;
-  checked_at?: string;
-  release?: UpdateRelease;
-  last_error?: string;
-  backup?: string;
-}
+export type { ChangelogResponse, ReleaseNoteEntry, UpdateRelease, UpdateState };
 
 export function updatesAPI(signal?: AbortSignal) {
   const call = scopedClient(signal);
   return {
-    status: () => call<HostUpdateState>('updates'),
-    check: () => call<HostUpdateState>('updates/check', { method: 'POST' }),
+    status: () => call<UpdateState>('updates'),
+    check: () => call<UpdateState>('updates/check', { method: 'POST' }),
     install: (version: string, sha256: string) =>
-      call<HostUpdateState>('updates/install', { method: 'POST', body: { version, sha256 } }),
+      call<UpdateState>('updates/install', { method: 'POST', body: { version, sha256 } }),
+    changelog: (from = '', to = '') => {
+      const params = new URLSearchParams();
+      if (from) params.set('from', from);
+      if (to) params.set('to', to);
+      const q = params.toString();
+      return call<ChangelogResponse>('updates/changelog' + (q ? '?' + q : ''));
+    },
   };
 }

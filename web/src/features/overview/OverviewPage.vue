@@ -127,6 +127,8 @@ const eventNames: Record<string, string> = {
   'import.restored': '迁移回滚完成',
   'conversation.observed': '发现新聊天会话',
   'render.failed': '图片渲染失败',
+  'password.reset': '玩家密码重置',
+  'admin_token.changed': '管理 Token 已更新',
   connections: '连接状态已更新',
   reset: '事件流已重新同步',
 };

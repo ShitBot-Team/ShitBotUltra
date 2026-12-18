@@ -1,8 +1,9 @@
-import { scopedClient } from './client';
+import { requestWithMeta, scopedClient } from './client';
 import { esc } from '@/utils/format';
 import type {
   BlacklistEntry,
   BrowserState,
+  ChangelogResponse,
   CommandDiagnostic,
   CommandSimulationRequest,
   CommandSimulationResult,
@@ -11,9 +12,12 @@ import type {
   DatabaseConfig,
   DatabaseStatus,
   DatabaseTestResult,
+  NetworkAccessState,
+  NetworkAccessUpdatePayload,
   NetworksResponse,
   RenderingRuntimeState,
   ServerGroupDetail,
+  SMTPTestPayload,
   StatusInfo,
   UpdateState,
   WebUIState,
@@ -45,10 +49,35 @@ export function coreAPI(signal?: AbortSignal) {
       call<DatabaseTestResult>('database/test', { method: 'POST', body }),
     webui: () => call<WebUIState>('webui'),
     setWebUI: (enabled: boolean) => call<WebUIState>('webui', { method: 'PUT', body: { enabled } }),
+    networkAccess: () => call<NetworkAccessState>('http/network-access'),
+    networkAccessWithRevision: async () => {
+      const { data, etag } = await requestWithMeta<NetworkAccessState>('/api/v1/http/network-access', { signal });
+      return { data, revision: etag };
+    },
+    updateNetworkAccess: (body: NetworkAccessUpdatePayload, revision?: string) =>
+      call<NetworkAccessState>('http/network-access', { method: 'PUT', body, revision }),
+    updateNetworkAccessWithRevision: async (body: NetworkAccessUpdatePayload, revision?: string) => {
+      const { data, etag } = await requestWithMeta<NetworkAccessState>('/api/v1/http/network-access', {
+        method: 'PUT',
+        body,
+        revision,
+        signal,
+      });
+      return { data, revision: etag };
+    },
+    testPasswordResetSMTP: (body: SMTPTestPayload) =>
+      call<{ ok: boolean }>('password-resets/test-smtp', { method: 'POST', body }),
     changeAdminToken: (newToken: string, generate = false) =>
       call<{ token: string }>('admin-token', { method: 'PUT', body: { new_token: newToken, generate } }),
     rendering: () => call<RenderingRuntimeState>('rendering'),
     browserState: () => call<BrowserState>('rendering/browser'),
     updates: () => call<UpdateState>('updates'),
+    updateChangelog: (from = '', to = '') => {
+      const params = new URLSearchParams();
+      if (from) params.set('from', from);
+      if (to) params.set('to', to);
+      const q = params.toString();
+      return call<ChangelogResponse>('updates/changelog' + (q ? '?' + q : ''));
+    },
   };
 }

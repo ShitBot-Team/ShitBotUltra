@@ -32,6 +32,8 @@ const actions: NodeAction[] = [
   'tps.read',
   'permission.check',
   'placeholder.resolve',
+  'password.reset',
+  'password.change',
 ];
 
 const actionLabels: Record<string, string> = {
@@ -42,6 +44,8 @@ const actionLabels: Record<string, string> = {
   'tps.read': '读取服务器性能',
   'permission.check': '检查玩家权限',
   'placeholder.resolve': '解析占位符',
+  'password.reset': '密码重置',
+  'password.change': '修改密码',
 };
 
 const actionChoices = actions.map(id => ({
