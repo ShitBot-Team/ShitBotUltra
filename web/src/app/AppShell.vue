@@ -321,7 +321,7 @@ function copyChangedToken() {
         </span>
         <div class="brand-name">
           ShitBotUltra
-          <small>CORE CONSOLE</small>
+          <small>控制台</small>
         </div>
       </div>
 
@@ -371,8 +371,7 @@ function copyChangedToken() {
       <div class="sidebar-bottom">
         <div class="sidebar-instance">
           <span :class="['instance-dot', !running && 'warning']" aria-hidden="true" />
-          <strong>{{ running ? 'Core 运行中' : ctx.state.status.state || '读取状态中' }}</strong>
-          <small>{{ ctx.state.status.version || '版本未提供' }}</small>
+          <strong>{{ running ? 'Core 运行中' : ctx.state.status.state || '连接中' }}</strong>
         </div>
         <button class="ghost sidebar-logout" type="button" @click="logout">
           <AppIcon name="logout" :size="16" />
@@ -510,7 +509,6 @@ function copyChangedToken() {
       <main id="main-content" tabindex="-1" :aria-busy="state.loading">
         <div class="page-heading">
           <div>
-            <span class="eyebrow">SHITBOTULTRA / {{ state.route.id.toUpperCase() }}</span>
             <h1 id="page-title" tabindex="-1">{{ state.route.title }}</h1>
             <p class="muted">{{ state.route.description }}</p>
           </div>

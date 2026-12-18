@@ -10,7 +10,7 @@ import UiStatusBadge from '@/components/UiStatusBadge.vue';
 import UiTable from '@/components/UiTable.vue';
 import { coreAPI } from '@/api/core';
 import { usePage } from '@/composables/usePage';
-import { date, duration } from '@/utils/format';
+import { date, duration, formatVersion } from '@/utils/format';
 import type { AppContext, AppEvent, Dashboard, NodeConnection } from '@/types/api';
 
 const props = defineProps<{
@@ -309,20 +309,10 @@ function navigate(id: string) {
 
 <template>
   <PageShell :task="view.task">
-    <section class="overview-hero">
-      <div>
-        <span class="eyebrow">YOUR CORE, CONNECTED</span>
-        <h2>服务器与群聊，都在这里。</h2>
-        <p class="muted">实时查看主程序与各服务器资源占用，管理多群组隔离与自动化。</p>
-      </div>
-      <div class="overview-hero-info">
-        <UiStatusBadge :value="live.status.state" />
-        <small>{{ uptimeText() }}</small>
-      </div>
-    </section>
-
     <div class="overview-toolbar">
       <div class="actions">
+        <UiStatusBadge :value="live.status.state" />
+        <small class="muted">{{ uptimeText() }}</small>
         <button type="button" @click="prefsModalOpen = true">
           <AppIcon name="settings" :size="16" />
           显示设置
@@ -334,7 +324,6 @@ function navigate(id: string) {
           {{ prefs.autoRefresh ? '每 15 秒自动刷新' : '仅手动刷新' }}
         </UiBadge>
       </div>
-      <p class="muted">可根据需要隐藏任意模块或特定服务器监控卡片（仅影响当前浏览器）。</p>
     </div>
 
     <div v-if="prefs.showMetrics" class="metrics" aria-label="运行统计">
@@ -736,7 +725,7 @@ function navigate(id: string) {
           <p class="dashboard-description">当前连接的 Core 运行实例。</p>
           <dl class="detail-list">
             <dt>Core 版本</dt>
-            <dd>{{ live.status.version || '未提供' }}</dd>
+            <dd>{{ formatVersion(live.status.version) }}</dd>
             <dt>启动时间</dt>
             <dd>{{ date(live.status.started_at) }}</dd>
             <dt>数据库引擎</dt>

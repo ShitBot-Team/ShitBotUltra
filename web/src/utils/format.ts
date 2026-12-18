@@ -14,6 +14,13 @@ export const duration = (seconds: number): string =>
 
 export const esc = encodeURIComponent;
 
+export function formatVersion(value?: string | null): string {
+  const trimmed = (value || '').trim();
+  if (!trimmed) return '内置版本';
+  if (/^[0-9a-f]{12,64}$/i.test(trimmed)) return '开发构建';
+  return trimmed;
+}
+
 export function safeLink(value?: string | null): string | undefined {
   if (!value) return undefined;
   try {

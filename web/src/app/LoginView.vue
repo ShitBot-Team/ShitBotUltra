@@ -51,9 +51,8 @@ async function login() {
         </span>
         <span>ShitBotUltra</span>
       </div>
-      <span class="eyebrow">YOUR SERVER WORKSPACE</span>
-      <h1>连接每个世界，<br><em>管理每一份可能。</em></h1>
-      <p class="muted">把 Minecraft、机器人与玩家放在一起，让日常管理更有条理。</p>
+      <h1>ShitBotUltra 控制台</h1>
+      <p class="muted">统一管理 Minecraft 服务器、机器人连接与玩家数据。</p>
       <div class="login-features">
         <div class="login-feature">
           <AppIcon name="server" :size="17" />

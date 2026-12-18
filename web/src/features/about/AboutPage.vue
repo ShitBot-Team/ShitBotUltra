@@ -3,7 +3,7 @@ import PageShell from '@/components/PageShell.vue';
 import UiCard from '@/components/UiCard.vue';
 import UiTable from '@/components/UiTable.vue';
 import { usePage } from '@/composables/usePage';
-import { safeLink } from '@/utils/format';
+import { formatVersion, safeLink } from '@/utils/format';
 import type { AppContext } from '@/types/api';
 
 const props = defineProps<{
@@ -24,7 +24,7 @@ const templatesLink = safeLink('https://github.com/BaizhouziYou/easybot-image-te
     <UiCard title="ShitBotUltra">
       <p>Copyright (C) 2026 ShitBot-Team and contributors.</p>
       <p class="muted">
-        Core 管理控制台 · {{ context.state.status.version || '版本由宿主提供' }}
+        Core 管理控制台 · {{ formatVersion(context.state.status.version) }}
       </p>
       <p>
         <a :href="repoLink('')" target="_blank" rel="noopener noreferrer">项目源码</a>
