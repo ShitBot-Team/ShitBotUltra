@@ -1145,6 +1145,7 @@
       "type": "object",
       "required": [
         "player",
+        "temporary_password",
         "actor_id"
       ],
       "properties": {
@@ -1152,7 +1153,8 @@
           "$ref": "#/$defs/player"
         },
         "temporary_password": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1
         },
         "require_force_change": {
           "type": "boolean"
@@ -1214,15 +1216,29 @@
       "required": [
         "player"
       ],
+      "anyOf": [
+        {
+          "required": [
+            "permission"
+          ]
+        },
+        {
+          "required": [
+            "node"
+          ]
+        }
+      ],
       "properties": {
         "player": {
           "$ref": "#/$defs/player"
         },
         "permission": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1
         },
         "node": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1
         }
       }
     },
@@ -1259,7 +1275,8 @@
           "$ref": "#/$defs/player"
         },
         "text": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1
         }
       }
     },

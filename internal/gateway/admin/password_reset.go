@@ -129,31 +129,31 @@ func (h *Handler) testPasswordResetSMTP(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var body struct {
-		Host                string `json:"host"`
-		Port                int    `json:"port"`
-		Security            string `json:"security"`
-		Username            string `json:"username"`
-		Password            string `json:"password,omitempty"`
-		PasswordRef         string `json:"password_ref,omitempty"`
-		FromAddress         string `json:"from_address"`
-		FromName            string `json:"from_name"`
-		RecipientDomain     string `json:"recipient_domain"`
-		AllowInsecureRemote bool   `json:"allow_insecure_remote,omitempty"`
-		TestRecipient       string `json:"test_recipient,omitempty"`
+		Host                string  `json:"host"`
+		Port                int     `json:"port"`
+		Security            string  `json:"security"`
+		Username            string  `json:"username"`
+		Password            string  `json:"password,omitempty"`
+		PasswordRef         *string `json:"password_ref,omitempty"`
+		FromAddress         string  `json:"from_address"`
+		FromName            string  `json:"from_name"`
+		RecipientDomain     string  `json:"recipient_domain"`
+		AllowInsecureRemote bool    `json:"allow_insecure_remote,omitempty"`
+		TestRecipient       string  `json:"test_recipient,omitempty"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
 	secret := body.Password
-	if secret == "" && strings.TrimSpace(body.PasswordRef) != "" {
+	if secret == "" && body.PasswordRef != nil && strings.TrimSpace(*body.PasswordRef) != "" {
 		var err error
-		secret, err = config.SMTPSecret(h.engine.Dir, strings.TrimSpace(body.PasswordRef))
+		secret, err = config.SMTPSecret(h.engine.Dir, strings.TrimSpace(*body.PasswordRef))
 		if err != nil {
 			writeError(w, fault.New("INVALID_CONFIG", err.Error()))
 			return
 		}
 	}
-	if secret == "" && h.engine.Config.PasswordReset.SMTP.Password != "" {
+	if secret == "" && body.PasswordRef == nil && h.engine.Config.PasswordReset.SMTP.Password != "" {
 		if val, err := config.SMTPSecret(h.engine.Dir, h.engine.Config.PasswordReset.SMTP.Password); err == nil {
 			secret = val
 		}

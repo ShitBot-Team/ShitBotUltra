@@ -167,8 +167,12 @@ func (h *Handler) updateNetworkAccess(w http.ResponseWriter, r *http.Request) {
 		nextHTTP.AllowedHosts = append([]string{}, cfg.HTTP.AllowedHosts...)
 	}
 
+	if mode == "loopback" && body.AllowedHosts == nil {
+		nextHTTP.AllowedHosts = []string{}
+	}
+
 	if !config.IsLoopbackListen(nextHTTP.Listen) && len(nextHTTP.AllowedHosts) == 0 {
-		if body.AllowedHosts != nil {
+		if body.AllowedHosts != nil && mode != "lan" {
 			writeError(w, fault.New("INVALID_INPUT", "开启局域网或公网开放需要至少一个 allowed_hosts 条目"))
 			return
 		}
