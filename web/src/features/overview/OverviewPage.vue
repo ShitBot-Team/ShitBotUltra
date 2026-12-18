@@ -10,7 +10,7 @@ import UiStatusBadge from '@/components/UiStatusBadge.vue';
 import UiTable from '@/components/UiTable.vue';
 import { coreAPI } from '@/api/core';
 import { usePage } from '@/composables/usePage';
-import { date, duration, formatVersion } from '@/utils/format';
+import { date, duration } from '@/utils/format';
 import type { AppContext, AppEvent, Dashboard, NodeConnection } from '@/types/api';
 
 const props = defineProps<{
@@ -24,7 +24,6 @@ interface OverviewPrefs {
   showNetworks: boolean;
   showConnections: boolean;
   showShortcuts: boolean;
-  showInstance: boolean;
   showEvents: boolean;
   showSetup: boolean;
   autoRefresh: boolean;
@@ -41,7 +40,6 @@ function defaultPrefs(): OverviewPrefs {
     showNetworks: true,
     showConnections: true,
     showShortcuts: true,
-    showInstance: true,
     showEvents: true,
     showSetup: true,
     autoRefresh: true,
@@ -553,7 +551,7 @@ function navigate(id: string) {
       </div>
     </div>
 
-    <div v-if="prefs.showNetworks || prefs.showConnections || prefs.showShortcuts || prefs.showInstance || prefs.showEvents" class="dashboard-grid">
+    <div v-if="prefs.showNetworks || prefs.showConnections || prefs.showShortcuts || prefs.showEvents" class="dashboard-grid">
       <div v-if="prefs.showNetworks || prefs.showConnections">
         <section v-if="prefs.showNetworks" class="card">
           <div class="dashboard-card-heading">
@@ -686,7 +684,7 @@ function navigate(id: string) {
         </section>
       </div>
 
-      <div v-if="prefs.showShortcuts || prefs.showInstance || prefs.showEvents">
+      <div v-if="prefs.showShortcuts || prefs.showEvents">
         <section v-if="prefs.showShortcuts" class="card">
           <div class="dashboard-card-heading">
             <h2>
@@ -711,44 +709,6 @@ function navigate(id: string) {
               <span aria-hidden="true">↗</span>
             </button>
           </div>
-        </section>
-
-        <section v-if="prefs.showInstance" class="card">
-          <div class="dashboard-card-heading">
-            <h2>
-              <AppIcon name="info" />
-              实例信息
-            </h2>
-            <button class="text-link" type="button" @click="navigate('about')">
-              关于
-              <AppIcon name="arrow" />
-            </button>
-          </div>
-          <p class="dashboard-description">当前连接的 Core 运行实例。</p>
-          <dl class="detail-list">
-            <dt>Core 版本</dt>
-            <dd>{{ formatVersion(live.status.version) }}</dd>
-            <dt>启动时间</dt>
-            <dd>{{ date(live.status.started_at) }}</dd>
-            <dt>数据库引擎</dt>
-            <dd>{{ (hostMetrics?.database_driver || 'sqlite').toUpperCase() }}</dd>
-            <dt>渲染服务</dt>
-            <dd>
-              <UiBadge :tone="live.rendering.enabled ? 'success' : ''">
-                {{
-                  live.rendering.enabled
-                    ? '已启用'
-                    : live.browser?.managed?.installed
-                      ? '已安装未启用'
-                      : '未配置'
-                }}
-              </UiBadge>
-            </dd>
-            <dt>消息路由</dt>
-            <dd>{{ data?.routes ?? '—' }}</dd>
-            <dt>自定义命令</dt>
-            <dd>{{ data?.commands ?? '—' }}</dd>
-          </dl>
         </section>
 
         <section v-if="prefs.showEvents" class="card">
@@ -803,7 +763,6 @@ function navigate(id: string) {
           <UiCheckbox label="群组与网络表格" :model-value="prefs.showNetworks" @update:model-value="v => setPrefFlag('showNetworks', v)" />
           <UiCheckbox label="连接状态列" :model-value="prefs.showConnections" @update:model-value="v => setPrefFlag('showConnections', v)" />
           <UiCheckbox label="常用操作" :model-value="prefs.showShortcuts" @update:model-value="v => setPrefFlag('showShortcuts', v)" />
-          <UiCheckbox label="实例信息" :model-value="prefs.showInstance" @update:model-value="v => setPrefFlag('showInstance', v)" />
           <UiCheckbox label="最近动态" :model-value="prefs.showEvents" @update:model-value="v => setPrefFlag('showEvents', v)" />
           <UiCheckbox label="新手指引" :model-value="prefs.showSetup" @update:model-value="v => setPrefFlag('showSetup', v)" />
           <UiCheckbox label="每 15 秒自动刷新" :model-value="prefs.autoRefresh" @update:model-value="v => setPrefFlag('autoRefresh', v)" />

@@ -1,16 +1,25 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import PageShell from '@/components/PageShell.vue';
+import UiBadge from '@/components/UiBadge.vue';
 import UiCard from '@/components/UiCard.vue';
 import UiTable from '@/components/UiTable.vue';
 import { usePage } from '@/composables/usePage';
-import { formatVersion, safeLink } from '@/utils/format';
+import { date, formatVersion, safeLink } from '@/utils/format';
 import type { AppContext } from '@/types/api';
 
 const props = defineProps<{
   context: AppContext;
 }>();
 
-const view = usePage(props.context);
+const view = usePage(props.context, {
+  load: () => props.context.refresh(),
+});
+
+const renderingLabel = computed(() => {
+  if (props.context.state.rendering.enabled) return '已启用';
+  return props.context.state.browser?.managed?.installed ? '已安装未启用' : '未配置';
+});
 
 function repoLink(path = ''): string | undefined {
   return safeLink(`https://github.com/ShitBot-Team/ShitBotUltra/${path}`);
@@ -36,6 +45,23 @@ const templatesLink = safeLink('https://github.com/BaizhouziYou/easybot-image-te
       <p class="muted">
         若你使用修改后的发行版，请向发行者获取该版本对应的源码。
       </p>
+    </UiCard>
+
+    <UiCard title="运行实例">
+      <dl class="detail-list">
+        <dt>Core 版本</dt>
+        <dd>{{ formatVersion(context.state.status.version) }}</dd>
+        <dt>启动时间</dt>
+        <dd>{{ date(context.state.status.started_at) }}</dd>
+        <dt>数据库引擎</dt>
+        <dd>{{ (context.state.status.host_metrics?.database_driver || 'sqlite').toUpperCase() }}</dd>
+        <dt>渲染服务</dt>
+        <dd>
+          <UiBadge :tone="context.state.rendering.enabled ? 'success' : ''">
+            {{ renderingLabel }}
+          </UiBadge>
+        </dd>
+      </dl>
     </UiCard>
 
     <UiCard title="第三方致谢">
