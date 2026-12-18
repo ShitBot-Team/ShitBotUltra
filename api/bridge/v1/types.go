@@ -12,6 +12,7 @@ const MaxSequence = uint64(1<<53 - 1)
 
 type Envelope struct {
 	ProtocolVersion int             `json:"protocol_version"`
+	SBU             string          `json:"sbu"`
 	Kind            string          `json:"kind"`
 	Type            string          `json:"type"`
 	MessageID       string          `json:"message_id"`
@@ -125,4 +126,57 @@ type ServerPerformance struct {
 	CPUPercent             *float64  `json:"cpu_percent,omitempty"`
 	SystemUsedMemoryBytes  int64     `json:"system_used_memory_bytes,omitempty"`
 	SystemTotalMemoryBytes int64     `json:"system_total_memory_bytes,omitempty"`
+}
+
+// PasswordResetRequest asks a game node to reset a player's auth password to a temporary password.
+type PasswordResetRequest struct {
+	Player             Player `json:"player"`
+	TemporaryPassword  string `json:"temporary_password"`
+	RequireForceChange bool   `json:"require_force_change"`
+	Reason             string `json:"reason,omitempty"`
+	ActorID            string `json:"actor_id"`
+}
+
+// PasswordChangeRequest asks a game node to update a player's auth password.
+type PasswordChangeRequest struct {
+	Player      Player `json:"player"`
+	NewPassword string `json:"new_password"`
+	ActorID     string `json:"actor_id"`
+}
+
+// PasswordOperationResult reports the outcome of a password.reset or password.change request.
+type PasswordOperationResult struct {
+	Player             Player `json:"player"`
+	Accepted           bool   `json:"accepted"`
+	Plugin             string `json:"plugin,omitempty"`
+	ForceChangeApplied bool   `json:"force_change_applied"`
+	Message            string `json:"message,omitempty"`
+}
+
+// PermissionCheckRequest asks a game node whether a player holds a permission node.
+type PermissionCheckRequest struct {
+	Player     Player `json:"player"`
+	Permission string `json:"permission,omitempty"`
+	Node       string `json:"node,omitempty"`
+}
+
+// PermissionCheckResult reports the resolved permission decision from the game node.
+type PermissionCheckResult struct {
+	Player     Player `json:"player"`
+	Permission string `json:"permission"`
+	Allowed    bool   `json:"allowed"`
+	Source     string `json:"source,omitempty"`
+}
+
+// PlaceholderResolveRequest asks a game node to resolve PlaceholderAPI/text placeholders for a player.
+type PlaceholderResolveRequest struct {
+	Player Player `json:"player"`
+	Text   string `json:"text"`
+}
+
+// PlaceholderResolveResult returns the resolved placeholder text from the game node.
+type PlaceholderResolveResult struct {
+	Player Player `json:"player"`
+	Text   string `json:"text,omitempty"`
+	Result string `json:"result"`
 }

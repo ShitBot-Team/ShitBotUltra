@@ -5,6 +5,7 @@
   "type": "object",
   "required": [
     "protocol_version",
+    "sbu",
     "kind",
     "type",
     "message_id",
@@ -16,6 +17,12 @@
   "properties": {
     "protocol_version": {
       "const": 1
+    },
+    "sbu": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 40,
+      "pattern": "^sbu([-/][a-zA-Z0-9_.-]{1,32})?$"
     },
     "kind": {
       "enum": [
@@ -444,6 +451,94 @@
       "if": {
         "properties": {
           "kind": {
+            "const": "request"
+          },
+          "type": {
+            "const": "password.reset"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/password_reset_request"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "request"
+          },
+          "type": {
+            "const": "password.change"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/password_change_request"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "request"
+          },
+          "type": {
+            "const": "permission.check"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/permission_check_request"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "request"
+          },
+          "type": {
+            "const": "placeholder.resolve"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/placeholder_resolve_request"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
             "const": "response"
           },
           "type": {
@@ -544,6 +639,114 @@
         "properties": {
           "payload": {
             "$ref": "#/$defs/server_performance"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "response"
+          },
+          "type": {
+            "const": "password.reset"
+          }
+        },
+        "not": {
+          "required": [
+            "error"
+          ]
+        }
+      },
+      "then": {
+        "required": [
+          "payload"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/password_operation_result"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "response"
+          },
+          "type": {
+            "const": "password.change"
+          }
+        },
+        "not": {
+          "required": [
+            "error"
+          ]
+        }
+      },
+      "then": {
+        "required": [
+          "payload"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/password_operation_result"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "response"
+          },
+          "type": {
+            "const": "permission.check"
+          }
+        },
+        "not": {
+          "required": [
+            "error"
+          ]
+        }
+      },
+      "then": {
+        "required": [
+          "payload"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/permission_check_result"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "response"
+          },
+          "type": {
+            "const": "placeholder.resolve"
+          }
+        },
+        "not": {
+          "required": [
+            "error"
+          ]
+        }
+      },
+      "then": {
+        "required": [
+          "payload"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/placeholder_resolve_result"
           }
         }
       }
@@ -937,13 +1140,154 @@
           "minimum": 0
         }
       }
+    },
+    "password_reset_request": {
+      "type": "object",
+      "required": [
+        "player",
+        "actor_id"
+      ],
+      "properties": {
+        "player": {
+          "$ref": "#/$defs/player"
+        },
+        "temporary_password": {
+          "type": "string"
+        },
+        "require_force_change": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "actor_id": {
+          "type": "string"
+        }
+      }
+    },
+    "password_change_request": {
+      "type": "object",
+      "required": [
+        "player",
+        "new_password",
+        "actor_id"
+      ],
+      "properties": {
+        "player": {
+          "$ref": "#/$defs/player"
+        },
+        "new_password": {
+          "type": "string",
+          "minLength": 1
+        },
+        "actor_id": {
+          "type": "string"
+        }
+      }
+    },
+    "password_operation_result": {
+      "type": "object",
+      "required": [
+        "player",
+        "accepted"
+      ],
+      "properties": {
+        "player": {
+          "$ref": "#/$defs/player"
+        },
+        "accepted": {
+          "type": "boolean"
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "force_change_applied": {
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "permission_check_request": {
+      "type": "object",
+      "required": [
+        "player"
+      ],
+      "properties": {
+        "player": {
+          "$ref": "#/$defs/player"
+        },
+        "permission": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        }
+      }
+    },
+    "permission_check_result": {
+      "type": "object",
+      "required": [
+        "player",
+        "permission",
+        "allowed"
+      ],
+      "properties": {
+        "player": {
+          "$ref": "#/$defs/player"
+        },
+        "permission": {
+          "type": "string"
+        },
+        "allowed": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string"
+        }
+      }
+    },
+    "placeholder_resolve_request": {
+      "type": "object",
+      "required": [
+        "player",
+        "text"
+      ],
+      "properties": {
+        "player": {
+          "$ref": "#/$defs/player"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "placeholder_resolve_result": {
+      "type": "object",
+      "required": [
+        "player",
+        "result"
+      ],
+      "properties": {
+        "player": {
+          "$ref": "#/$defs/player"
+        },
+        "text": {
+          "type": "string"
+        },
+        "result": {
+          "type": "string"
+        }
+      }
     }
   },
   "x-transport": {
     "path": "/bridge/v1",
     "authentication": {
       "Authorization": "Bearer <node token>",
-      "X-SBU-Node-ID": "<configured node id>"
+      "X-SBU-Node-ID": "<configured node id>",
+      "X-SBU-Client": "<sbu client tag matching ^sbu([-/][a-zA-Z0-9_.-]{1,32})?$>"
     },
     "hello_timeout_seconds": 10,
     "clock_skew_allowance_seconds": 30,

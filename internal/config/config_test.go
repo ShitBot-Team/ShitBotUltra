@@ -136,3 +136,111 @@ func TestDatabaseValidation(t *testing.T) {
 		t.Fatal("expected unsupported database driver to fail")
 	}
 }
+
+func TestPasswordResetValidationAndSMTPSecret(t *testing.T) {
+	cfg := Defaults()
+	cfg.Nodes = []Node{{ID: "survival", NetworkID: "main", ServerID: "survival", Token: "file:survival.token", IdentityMode: "offline", SessionAuthority: true}}
+	cfg.PasswordReset = PasswordResetConfig{
+		Enabled:                 true,
+		CooldownSeconds:         60,
+		TemporaryPasswordLength: 14,
+		AllowCustomPassword:     true,
+		RequireForceChange:      true,
+		DeliveryMode:            "email",
+		ExecutionMode:           "auto",
+		CommandTemplate:         "authme password {player} {password}",
+		TargetNodeID:            "survival",
+		SMTP: SMTPConfig{
+			Enabled:         true,
+			Host:            "smtp.qq.com",
+			Port:            465,
+			Security:        "ssl",
+			Username:        "123456@qq.com",
+			Password:        "file:smtp.pass",
+			FromAddress:     "123456@qq.com",
+			FromName:        "Server",
+			RecipientDomain: "qq.com",
+		},
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("expected valid password_reset config, got %v", err)
+	}
+
+	// Non-loopback plaintext SMTP without allow_insecure_remote must fail.
+	badSMTP := cfg
+	badSMTP.PasswordReset.SMTP.Security = "none"
+	if err := badSMTP.Validate(); err == nil {
+		t.Fatal("expected plaintext SMTP on remote host without allow_insecure_remote to fail")
+	}
+
+	// Plaintext password instead of file:/env: secret ref must fail.
+	badRef := cfg
+	badRef.PasswordReset.SMTP.Password = "plain-qq-auth-code"
+	if err := badRef.Validate(); err == nil {
+		t.Fatal("expected plaintext smtp.password to fail")
+	}
+
+	// SMTPSecret allows 16-char QQ SMTP authorization codes.
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "secrets"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "secrets", "smtp.pass"), []byte("abcdefghijklmnop\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := SMTPSecret(dir, "file:smtp.pass")
+	if err != nil || got != "abcdefghijklmnop" {
+		t.Fatalf("expected SMTPSecret to read 16-char auth code, got %q err=%v", got, err)
+	}
+}
+
+func TestHasCustomAdminTokenValidSBUClientAndPublicListenGuard(t *testing.T) {
+	if HasCustomAdminToken("") || HasCustomAdminToken("   ") || HasCustomAdminToken(DefaultAdminToken) || HasCustomAdminToken(" admin123 ") {
+		t.Fatal("expected empty/whitespace/default admin123 tokens to return false")
+	}
+	if !HasCustomAdminToken("my-custom-admin-token-99") {
+		t.Fatal("expected custom token to return true")
+	}
+
+	validTags := []string{"sbu", "sbu-test", "sbu-webui", "sbu-desktop", "sbu-cli", "sbu/1.0_a-b.c", "sbu-" + strings.Repeat("a", 32)}
+	for _, tag := range validTags {
+		if !ValidSBUClient(tag) {
+			t.Fatalf("expected ValidSBUClient(%q) == true", tag)
+		}
+	}
+	invalidTags := []string{"", "sb", "sbu-", "sbu/", "sbu_test", " sbu", "sbu ", "sbu\n", "sbu\x00", "sbu-" + strings.Repeat("a", 33), "sbu-bad space", "sbu@1", "other-sbu"}
+	for _, tag := range invalidTags {
+		if ValidSBUClient(tag) {
+			t.Fatalf("expected ValidSBUClient(%q) == false", tag)
+		}
+	}
+
+	// Non-loopback listener requires allowed_hosts and TLS or allow_insecure_remote.
+	cfg := Defaults()
+	cfg.HTTP.Listen = "0.0.0.0:17880"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected remote listener without TLS/allow_insecure_remote to fail")
+	}
+	cfg.HTTP.AllowInsecureRemote = true
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected remote listener without allowed_hosts to fail")
+	}
+	cfg.HTTP.AllowedHosts = []string{"bad/host"}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected invalid allowed_hosts entry to fail")
+	}
+	cfg.HTTP.AllowedHosts = []string{"192.168.1.10:17880"}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("expected valid LAN/public HTTP config, got %v", err)
+	}
+
+	// Password reset/change actions are accepted on nodes.
+	cfg.Nodes = []Node{{
+		ID: "surv", NetworkID: "main", ServerID: "surv", Token: "file:surv.token",
+		IdentityMode: "offline", SessionAuthority: true,
+		Actions: []string{"password.reset", "password.change", "permission.check", "placeholder.resolve"},
+	}}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("expected password/permission/placeholder node actions to validate, got %v", err)
+	}
+}

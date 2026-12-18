@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/mail"
 	"net/url"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/ShitBot-Team/ShitBotUltra/internal/adapter/discord"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/adapter/qqofficial"
@@ -33,9 +35,10 @@ type Config struct {
 	Routes                 []Route       `yaml:"routes" json:"routes"`
 	Commands               []Command     `yaml:"commands" json:"commands"`
 	Tasks                  []Task        `yaml:"tasks" json:"tasks"`
-	InventoryRetentionDays int           `yaml:"inventory_retention_days" json:"inventory_retention_days"`
-	Rendering              Rendering     `yaml:"rendering" json:"rendering"`
-	WebUI                  bool          `yaml:"webui" json:"webui"`
+	InventoryRetentionDays int                 `yaml:"inventory_retention_days" json:"inventory_retention_days"`
+	Rendering              Rendering           `yaml:"rendering" json:"rendering"`
+	PasswordReset          PasswordResetConfig `yaml:"password_reset,omitempty" json:"password_reset,omitempty"`
+	WebUI                  bool                `yaml:"webui" json:"webui"`
 }
 
 // ServerGroup defines a logical cluster/network of game servers that share one
@@ -94,6 +97,34 @@ type Binding struct {
 	AttemptWindowSeconds  int  `yaml:"attempt_window_seconds" json:"attempt_window_seconds"`
 	MaxPlayersPerIdentity int  `yaml:"max_players_per_identity" json:"max_players_per_identity"`
 	KickOnUnbind          bool `yaml:"kick_on_unbind" json:"kick_on_unbind"`
+}
+
+type SMTPConfig struct {
+	Enabled             bool   `yaml:"enabled" json:"enabled"`
+	Host                string `yaml:"host" json:"host"`
+	Port                int    `yaml:"port" json:"port"`
+	Security            string `yaml:"security" json:"security"`
+	Username            string `yaml:"username" json:"username"`
+	Password            string `yaml:"password" json:"password"`
+	FromAddress         string `yaml:"from_address" json:"from_address"`
+	FromName            string `yaml:"from_name" json:"from_name"`
+	RecipientDomain     string `yaml:"recipient_domain" json:"recipient_domain"`
+	SubjectTemplate     string `yaml:"subject_template,omitempty" json:"subject_template,omitempty"`
+	BodyTemplate        string `yaml:"body_template,omitempty" json:"body_template,omitempty"`
+	AllowInsecureRemote bool   `yaml:"allow_insecure_remote,omitempty" json:"allow_insecure_remote,omitempty"`
+}
+
+type PasswordResetConfig struct {
+	Enabled                 bool       `yaml:"enabled" json:"enabled"`
+	CooldownSeconds         int        `yaml:"cooldown_seconds" json:"cooldown_seconds"`
+	TemporaryPasswordLength int        `yaml:"temporary_password_length" json:"temporary_password_length"`
+	AllowCustomPassword     bool       `yaml:"allow_custom_password" json:"allow_custom_password"`
+	RequireForceChange      bool       `yaml:"require_force_change" json:"require_force_change"`
+	DeliveryMode            string     `yaml:"delivery_mode" json:"delivery_mode"`
+	ExecutionMode           string     `yaml:"execution_mode" json:"execution_mode"`
+	CommandTemplate         string     `yaml:"command_template" json:"command_template"`
+	TargetNodeID            string     `yaml:"target_node_id,omitempty" json:"target_node_id,omitempty"`
+	SMTP                    SMTPConfig `yaml:"smtp" json:"smtp"`
 }
 
 type Connection struct {
@@ -157,7 +188,23 @@ func Defaults() Config {
 			AttemptWindowSeconds: 600, MaxPlayersPerIdentity: 3, KickOnUnbind: true},
 		InventoryRetentionDays: 30,
 		Rendering:              Rendering{Concurrency: 2, QueueSize: 8, TimeoutSeconds: 30, OnlineTemplate: "baizhou.online", ProfileTemplate: "baizhou.profile", InventoryTemplate: "ultra.inventory", PerformanceTemplate: "baizhou.performance"},
-		Connections:            []Connection{}, ServerGroups: []ServerGroup{}, Nodes: []Node{}, Routes: []Route{}, Commands: []Command{}, Tasks: []Task{},
+		PasswordReset: PasswordResetConfig{
+			Enabled:                 false,
+			CooldownSeconds:         60,
+			TemporaryPasswordLength: 12,
+			AllowCustomPassword:     true,
+			RequireForceChange:      true,
+			DeliveryMode:            "auto",
+			ExecutionMode:           "auto",
+			CommandTemplate:         "authme password {player} {password}",
+			SMTP: SMTPConfig{
+				Port:            465,
+				Security:        "ssl",
+				FromName:        "ShitBotUltra",
+				RecipientDomain: "qq.com",
+			},
+		},
+		Connections: []Connection{}, ServerGroups: []ServerGroup{}, Nodes: []Node{}, Routes: []Route{}, Commands: []Command{}, Tasks: []Task{},
 	}
 }
 
@@ -180,6 +227,7 @@ func Decode(data []byte) (Config, error) {
 
 var localID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 var placeholder = regexp.MustCompile(`\{([^{}]+)\}`)
+var sbuClientTag = regexp.MustCompile(`^sbu([-/][a-zA-Z0-9_.-]{1,32})?$`)
 
 // IsSecretRef reports whether ref uses the supported env:NAME or file:NAME secret reference format.
 func IsSecretRef(ref string) bool { return validRef(ref) }
@@ -200,6 +248,23 @@ func loopback(host string) bool { ip := net.ParseIP(host); return ip != nil && i
 func IsLoopbackListen(listen string) bool {
 	host, _, err := net.SplitHostPort(listen)
 	return err == nil && (loopback(host) || strings.EqualFold(host, "localhost"))
+}
+
+// ValidSBUClient reports whether value matches the required sbu client identification tag.
+func ValidSBUClient(value string) bool {
+	if len(value) < 3 || len(value) > 40 {
+		return false
+	}
+	if strings.TrimSpace(value) != value || strings.ContainsFunc(value, unicode.IsControl) {
+		return false
+	}
+	return sbuClientTag.MatchString(value)
+}
+
+// HasCustomAdminToken reports whether token is non-empty and distinct from DefaultAdminToken.
+func HasCustomAdminToken(token string) bool {
+	trimmed := strings.TrimSpace(token)
+	return trimmed != "" && trimmed != DefaultAdminToken
 }
 
 func (c Config) Validate() error {
@@ -359,7 +424,7 @@ func (c Config) Validate() error {
 		}
 		for _, action := range n.Actions {
 			switch action {
-			case "chat.send", "player.kick", "command.execute", "inventory.read", "tps.read", "permission.check", "placeholder.resolve":
+			case "chat.send", "player.kick", "command.execute", "inventory.read", "tps.read", "permission.check", "placeholder.resolve", "password.reset", "password.change":
 			default:
 				return fmt.Errorf("unknown action %s", action)
 			}
@@ -461,7 +526,7 @@ func (c Config) Validate() error {
 			}
 		}
 		switch command.Name {
-		case "bind", "unbind", "bindings", "online", "help", "profile", "inventory", "tps":
+		case "bind", "unbind", "bindings", "online", "help", "profile", "inventory", "tps", "resetpassword", "changepassword", "setemail":
 			return errors.New("command name is reserved")
 		}
 		allowed := false
@@ -499,7 +564,84 @@ func (c Config) Validate() error {
 			}
 		}
 	}
+	if err := c.validatePasswordReset(nodes); err != nil {
+		return err
+	}
 	return c.validateTasks()
+}
+
+func (c Config) validatePasswordReset(nodes map[string]Node) error {
+	pr := c.PasswordReset
+	if pr.CooldownSeconds < 0 || pr.CooldownSeconds > 86400 {
+		return errors.New("password_reset.cooldown_seconds must be between 0 and 86400")
+	}
+	if pr.TemporaryPasswordLength != 0 && (pr.TemporaryPasswordLength < 8 || pr.TemporaryPasswordLength > 32) {
+		return errors.New("password_reset.temporary_password_length must be between 8 and 32")
+	}
+	switch strings.ToLower(strings.TrimSpace(pr.DeliveryMode)) {
+	case "", "auto", "private_message", "email", "both", "reply", "admin":
+	default:
+		return errors.New("password_reset.delivery_mode is invalid")
+	}
+	switch strings.ToLower(strings.TrimSpace(pr.ExecutionMode)) {
+	case "", "auto", "bridge", "command":
+	default:
+		return errors.New("password_reset.execution_mode is invalid")
+	}
+	if pr.TargetNodeID != "" {
+		if _, ok := nodes[pr.TargetNodeID]; !ok {
+			return fmt.Errorf("password_reset.target_node_id references unknown node %s", pr.TargetNodeID)
+		}
+	}
+	if tmpl := strings.TrimSpace(pr.CommandTemplate); tmpl != "" {
+		if len(tmpl) > 256 || strings.ContainsAny(tmpl, "\r\n\x00;") {
+			return errors.New("password_reset.command_template is invalid")
+		}
+		if pr.Enabled && strings.EqualFold(strings.TrimSpace(pr.ExecutionMode), "command") {
+			if !strings.Contains(tmpl, "{player}") || !strings.Contains(tmpl, "{password}") {
+				return errors.New("password_reset.command_template must include {player} and {password}")
+			}
+		}
+	} else if pr.Enabled && strings.EqualFold(strings.TrimSpace(pr.ExecutionMode), "command") {
+		return errors.New("password_reset.command_template is required when execution_mode is command")
+	}
+	s := pr.SMTP
+	if s.Password != "" && !validRef(s.Password) {
+		return errors.New("password_reset.smtp.password must reference env:NAME or file:NAME")
+	}
+	if s.Port < 0 || s.Port > 65535 {
+		return errors.New("password_reset.smtp.port must be between 1 and 65535")
+	}
+	if strings.ContainsAny(s.Host, "\r\n\x00/@?#* ") || strings.ContainsAny(s.FromName, "\r\n\x00") || strings.ContainsAny(s.SubjectTemplate, "\r\n\x00") {
+		return errors.New("password_reset.smtp contains invalid control or host characters")
+	}
+	if s.RecipientDomain != "" && (strings.ContainsAny(s.RecipientDomain, " @\r\n\x00") || strings.HasPrefix(s.RecipientDomain, ".") || strings.HasSuffix(s.RecipientDomain, ".")) {
+		return errors.New("password_reset.smtp.recipient_domain is invalid")
+	}
+	if s.FromAddress != "" {
+		addr, err := mail.ParseAddress(strings.TrimSpace(s.FromAddress))
+		if err != nil || addr.Name != "" || addr.Address != strings.TrimSpace(s.FromAddress) {
+			return errors.New("password_reset.smtp.from_address must be a plain email address")
+		}
+	}
+	sec := strings.ToLower(strings.TrimSpace(s.Security))
+	switch sec {
+	case "", "ssl", "starttls", "none":
+	default:
+		return errors.New("password_reset.smtp.security must be ssl, starttls or none")
+	}
+	if s.Enabled {
+		if strings.TrimSpace(s.Host) == "" || s.Port < 1 {
+			return errors.New("password_reset.smtp requires host and port when enabled")
+		}
+		if sec == "none" && !strings.EqualFold(s.Host, "localhost") && !loopback(s.Host) && !s.AllowInsecureRemote {
+			return errors.New("password_reset.smtp with security=none on non-loopback hosts requires allow_insecure_remote")
+		}
+		if strings.TrimSpace(s.FromAddress) == "" {
+			return errors.New("password_reset.smtp.from_address is required when enabled")
+		}
+	}
+	return nil
 }
 
 func (c Config) Node(id string) (Node, bool) {

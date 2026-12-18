@@ -39,6 +39,7 @@ func SectionText(text string, sections map[string]json.RawMessage) (string, erro
 		{"tasks", new([]Task)},
 		{"database", &cfg.Database},
 		{"binding", &cfg.Binding}, {"rendering", &cfg.Rendering},
+		{"password_reset", &cfg.PasswordReset},
 	}
 	known := make(map[string]bool, len(values))
 	for _, section := range values {
