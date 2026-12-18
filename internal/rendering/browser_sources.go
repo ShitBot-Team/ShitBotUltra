@@ -30,6 +30,7 @@ type browserEndpoints struct {
 	officialDownloadBase   string
 	npmmirrorLastKnownGood string
 	npmmirrorMilestones    string
+	npmmirrorDirectory     string
 	npmmirrorDownloadBase  string
 }
 
@@ -38,8 +39,8 @@ func defaultBrowserEndpoints() browserEndpoints {
 		officialLastKnownGood:  "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json",
 		officialMilestones:     "https://googlechromelabs.github.io/chrome-for-testing/latest-versions-per-milestone-with-downloads.json",
 		officialDownloadBase:   "https://storage.googleapis.com/chrome-for-testing-public/",
-		npmmirrorLastKnownGood: "https://cdn.npmmirror.com/binaries/chrome-for-testing/last-known-good-versions-with-downloads.json",
-		npmmirrorMilestones:    "https://cdn.npmmirror.com/binaries/chrome-for-testing/latest-versions-per-milestone-with-downloads.json",
+		npmmirrorLastKnownGood: "https://cdn.npmmirror.com/binaries/chrome-for-testing/last-known-good-versions.json",
+		npmmirrorDirectory:     "https://registry.npmmirror.com/-/binary/chrome-for-testing/",
 		npmmirrorDownloadBase:  "https://cdn.npmmirror.com/binaries/chrome-for-testing/",
 	}
 }
@@ -126,6 +127,9 @@ func (m *BrowserManager) Versions(ctx context.Context, source string) (BrowserVe
 		} `json:"channels"`
 	}
 	if err := m.fetchJSON(fetchCtx, source, channelsURL, &channelsPayload); err != nil {
+		if source == SourceNpmMirror && m.npmmirrorDirectoryVersions(fetchCtx, platform, &result) {
+			return result, nil
+		}
 		return BrowserVersions{}, fault.New("UPDATE_UNAVAILABLE", "获取 ChromeHeadlessShell 版本列表失败："+err.Error())
 	}
 
@@ -162,6 +166,10 @@ func (m *BrowserManager) Versions(ctx context.Context, source string) (BrowserVe
 		if !ok {
 			continue
 		}
+		if len(ch.Downloads.Shell) == 0 {
+			add(ch.Version, name, ch.Revision, m.directAssetURL(source, ch.Version, platform), name == "Stable")
+			continue
+		}
 		for _, dl := range ch.Downloads.Shell {
 			if dl.Platform == platform {
 				add(ch.Version, name, ch.Revision, dl.URL, name == "Stable")
@@ -184,7 +192,7 @@ func (m *BrowserManager) Versions(ctx context.Context, source string) (BrowserVe
 			} `json:"downloads"`
 		} `json:"milestones"`
 	}
-	if m.fetchJSON(fetchCtx, source, milestonesURL, &milestonesPayload) == nil {
+	if milestonesURL != "" && m.fetchJSON(fetchCtx, source, milestonesURL, &milestonesPayload) == nil {
 		for _, ms := range milestonesPayload.Milestones {
 			for _, dl := range ms.Downloads.Shell {
 				if dl.Platform == platform {
@@ -205,6 +213,49 @@ func (m *BrowserManager) Versions(ctx context.Context, source string) (BrowserVe
 	}
 	result.Items = items
 	return result, nil
+}
+
+func (m *BrowserManager) npmmirrorDirectoryVersions(ctx context.Context, platform string, result *BrowserVersions) bool {
+	if strings.TrimSpace(m.endpoints.npmmirrorDirectory) == "" {
+		return false
+	}
+	var entries []struct {
+		Name string `json:"name"`
+		Type string `json:"type"`
+	}
+	if err := m.fetchJSON(ctx, SourceNpmMirror, m.endpoints.npmmirrorDirectory, &entries); err != nil {
+		return false
+	}
+	versions := make([]string, 0, 16)
+	for _, entry := range entries {
+		if entry.Type != "dir" {
+			continue
+		}
+		ver := strings.TrimSuffix(strings.TrimSpace(entry.Name), "/")
+		if cftVersionPattern.MatchString(ver) {
+			versions = append(versions, ver)
+		}
+	}
+	if len(versions) == 0 {
+		return false
+	}
+	slices.SortFunc(versions, func(a, b string) int {
+		return -compareDottedVersions(a, b)
+	})
+	if len(versions) > 8 {
+		versions = versions[:8]
+	}
+	items := make([]BrowserVersionItem, 0, len(versions))
+	for i, ver := range versions {
+		items = append(items, BrowserVersionItem{
+			Version:     ver,
+			Platform:    platform,
+			URL:         m.directAssetURL(SourceNpmMirror, ver, platform),
+			Recommended: i == 0,
+		})
+	}
+	result.Items = items
+	return true
 }
 
 func (m *BrowserManager) prepareDownloadSpec(source, platform string, req BrowserDownloadRequest) (version, channel, downloadURL string, resolveLatestStable bool, err error) {

@@ -327,6 +327,72 @@ func TestBrowserManagerVersionsAndDownloadLifecycle(t *testing.T) {
 	}
 }
 
+func TestBrowserManagerNpmMirrorChannelJSONWithoutDownloadsAndDirFallback(t *testing.T) {
+	platform, _, supported := TargetPlatform(runtime.GOOS, runtime.GOARCH)
+	if !supported {
+		t.Skipf("host platform %s/%s not supported", runtime.GOOS, runtime.GOARCH)
+	}
+
+	dir := t.TempDir()
+	mgr, err := NewBrowserManager(context.Background(), dir, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	lkgStatus := http.StatusOK
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/last-known-good-versions.json":
+			if lkgStatus != http.StatusOK {
+				http.Error(w, "not found", lkgStatus)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"channels": map[string]any{
+					"Stable": map[string]string{"channel": "Stable", "version": "159.0.8154.59", "revision": "1739869"},
+					"Beta":   map[string]string{"channel": "Beta", "version": "160.0.8195.19", "revision": "1758256"},
+				},
+			})
+		case "/binary-index/":
+			_ = json.NewEncoder(w).Encode([]map[string]string{
+				{"name": "last-known-good-versions.json", "type": "file"},
+				{"name": "159.0.8154.59/", "type": "dir"},
+				{"name": "160.0.8195.19/", "type": "dir"},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	configureTestServer(t, mgr, srv)
+	mgr.endpoints.npmmirrorLastKnownGood = srv.URL + "/last-known-good-versions.json"
+	mgr.endpoints.npmmirrorMilestones = ""
+	mgr.endpoints.npmmirrorDirectory = srv.URL + "/binary-index/"
+
+	versions, err := mgr.Versions(context.Background(), SourceNpmMirror)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(versions.Items) != 2 || versions.Items[0].Version != "159.0.8154.59" || !versions.Items[0].Recommended {
+		t.Fatalf("unexpected mirror versions: %+v", versions.Items)
+	}
+	wantURL := srv.URL + "/mirror/159.0.8154.59/" + platform + "/chrome-headless-shell-" + platform + ".zip"
+	if versions.Items[0].URL != wantURL {
+		t.Fatalf("got URL %q, want %q", versions.Items[0].URL, wantURL)
+	}
+
+	lkgStatus = http.StatusNotFound
+	fallbackVersions, err := mgr.Versions(context.Background(), SourceNpmMirror)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fallbackVersions.Items) != 2 || fallbackVersions.Items[0].Version != "160.0.8195.19" {
+		t.Fatalf("unexpected fallback versions: %+v", fallbackVersions.Items)
+	}
+}
+
 func TestExtractBrowserZipRejectsUnsafeEntriesAndCancel(t *testing.T) {
 	badZip, _ := buildTestShellZIP(t, "win64", "chrome-headless-shell.exe", map[string]string{
 		"../escape.txt": "bad",
