@@ -89,6 +89,7 @@ func TestOpenPragmasTablesAndIdempotentReopen(t *testing.T) {
 		"metadata", "bindings", "bind_codes", "bind_attempts",
 		"bridge_cursors", "consumed_events", "player_stats",
 		"inventory_snapshots", "import_jobs", "task_cursors", "task_runs", "blacklist",
+		"player_emails", "password_reset_records",
 	}
 	for _, tbl := range requiredTables {
 		var name string
@@ -136,7 +137,7 @@ func TestOpenRejectsNewerSchemaVersion(t *testing.T) {
 	}
 
 	_, err = Open(ctx, dbPath)
-	if err == nil || err.Error() != "database schema 99 is newer than supported 4" {
+	if err == nil || err.Error() != "database schema 99 is newer than supported 5" {
 		t.Fatalf("Open future schema = %v, want schema-newer error", err)
 	}
 }
@@ -187,8 +188,8 @@ func TestMigrateV2ToV3RecoversManualCooldown(t *testing.T) {
 	if err := store.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 4 {
-		t.Fatalf("upgraded user_version = %d, want 4", version)
+	if version != 5 {
+		t.Fatalf("upgraded user_version = %d, want 5", version)
 	}
 
 	checkManualAt := func(taskID string, want int64) {
@@ -264,6 +265,33 @@ func TestSchemaConstraints(t *testing.T) {
 		VALUES ('id4', 't1', 'T1', 'r1', 'cmd', 'srv1', 'scheduled', 'req4', 10, 10, 'bogus_status')
 	`); err == nil {
 		t.Fatal("expected status CHECK failure")
+	}
+
+	// Schema v5: player_emails COLLATE BINARY and password_reset_records constraints & indexes.
+	if _, err := store.ExecContext(ctx, `
+		INSERT INTO player_emails(network_id, player_name, email, updated_at) VALUES
+			('net1', 'Alice', 'Alice@example.com', 100),
+			('net1', 'alice', 'alice@example.com', 200)
+	`); err != nil {
+		t.Fatalf("expected case-distinct player_emails inserts to succeed: %v", err)
+	}
+	if _, err := store.ExecContext(ctx, `
+		INSERT INTO password_reset_records(id, network_id, node_id, player_name, status, created_at, completed_at)
+		VALUES ('pr1', 'net1', 'node1', 'Alice', 'success', 100, 101)
+	`); err != nil {
+		t.Fatalf("expected valid password_reset_records insert to succeed: %v", err)
+	}
+	if _, err := store.ExecContext(ctx, `
+		INSERT INTO password_reset_records(id, network_id, node_id, player_name, status, created_at, completed_at)
+		VALUES ('pr2', 'net1', 'node1', 'Alice', 'pending', 100, 101)
+	`); err == nil {
+		t.Fatal("expected password_reset_records status CHECK failure")
+	}
+	for _, idx := range []string{"password_reset_records_created", "password_reset_records_player_created"} {
+		var name string
+		if err := store.QueryRowContext(ctx, "SELECT name FROM sqlite_master WHERE type='index' AND name=?", idx).Scan(&name); err != nil {
+			t.Fatalf("expected index %q to exist: %v", idx, err)
+		}
 	}
 }
 
