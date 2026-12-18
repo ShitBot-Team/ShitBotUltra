@@ -521,6 +521,17 @@ function copyChangedToken() {
         </div>
       </div>
 
+      <button
+        class="sidebar-edge-toggle"
+        type="button"
+        :title="state.compact ? '展开侧边栏' : '收起侧边栏'"
+        :aria-label="state.compact ? '展开侧边栏' : '收起侧边栏'"
+        :aria-expanded="!state.compact"
+        @click="toggleCompact"
+      >
+        <AppIcon :name="state.compact ? 'chevron' : 'chevronLeft'" :size="15" />
+      </button>
+
       <nav aria-label="主要导航">
         <div v-for="{ group, items } in navGroupSections" :key="group.id" class="nav-group">
           <button
@@ -543,7 +554,7 @@ function copyChangedToken() {
               :aria-current="state.route.id === route.id ? 'page' : undefined"
               @click.prevent="navigate(route.id)"
             >
-              <AppIcon :name="route.icon" :size="18" />
+              <AppIcon :name="route.icon" :size="state.compact ? 20 : 18" />
               <span>{{ route.title }}</span>
             </a>
           </template>
@@ -551,19 +562,15 @@ function copyChangedToken() {
       </nav>
 
       <div class="sidebar-bottom">
-        <button class="ghost sidebar-logout" type="button" @click="logout">
-          <AppIcon name="logout" :size="16" />
-          退出连接
-        </button>
         <button
-          class="ghost sidebar-collapse"
+          class="ghost sidebar-logout"
           type="button"
-          :title="state.compact ? '展开导航' : '收起导航'"
-          :aria-label="state.compact ? '展开导航' : '收起导航'"
-          :aria-expanded="!state.compact"
-          @click="toggleCompact"
+          :title="state.compact ? '退出连接' : undefined"
+          aria-label="退出连接"
+          @click="logout"
         >
-          <AppIcon :name="state.compact ? 'expand' : 'collapse'" :size="18" />
+          <AppIcon name="logout" :size="16" />
+          <span>退出连接</span>
         </button>
       </div>
     </aside>
@@ -581,16 +588,6 @@ function copyChangedToken() {
             @click="state.mobile = true"
           >
             <AppIcon name="menu" />
-          </button>
-          <button
-            class="icon-button topbar-collapse"
-            type="button"
-            :title="state.compact ? '展开侧边栏' : '收起侧边栏'"
-            :aria-label="state.compact ? '展开侧边栏' : '收起侧边栏'"
-            :aria-expanded="!state.compact"
-            @click="toggleCompact"
-          >
-            <AppIcon :name="state.compact ? 'expand' : 'collapse'" :size="18" />
           </button>
           <span>{{ currentGroupLabel }}</span>
           <AppIcon name="chevron" :size="14" />

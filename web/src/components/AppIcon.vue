@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Box,
   Check,
+  ChevronLeft,
   ChevronRight,
   Clock,
   Copy,
@@ -22,8 +23,6 @@ import {
   Mail,
   Menu,
   Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
   Plug,
   Plus,
   RefreshCw,
@@ -61,8 +60,7 @@ export type IconName =
   | 'sun'
   | 'moon'
   | 'chevron'
-  | 'collapse'
-  | 'expand'
+  | 'chevronLeft'
   | 'refresh'
   | 'arrow'
   | 'check'
@@ -101,8 +99,7 @@ const icons: Record<string, Component> = {
   sun: Sun,
   moon: Moon,
   chevron: ChevronRight,
-  collapse: PanelLeftClose,
-  expand: PanelLeftOpen,
+  chevronLeft: ChevronLeft,
   refresh: RefreshCw,
   arrow: ArrowRight,
   check: Check,
