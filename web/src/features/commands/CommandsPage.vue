@@ -21,7 +21,19 @@ const roles = [
   { id: 'moderator', label: '管理员（含群主）· moderator' },
   { id: 'member', label: '成员（含管理员）· member' },
 ];
-const reserved = new Set(['bind', 'unbind', 'bindings', 'online', 'help', 'profile', 'inventory', 'tps']);
+const reserved = new Set([
+  'bind',
+  'unbind',
+  'bindings',
+  'online',
+  'help',
+  'profile',
+  'inventory',
+  'tps',
+  'resetpassword',
+  'changepassword',
+  'setemail',
+]);
 const localID = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
 const encoder = new TextEncoder();
 
@@ -220,7 +232,7 @@ function normalizeAdminRole(draft: CommandRecord) {
         </p>
       </div>
 
-      <p class="muted">bind、unbind、bindings、online、help、profile、inventory、tps 为内置命令，不可重名。</p>
+      <p class="muted">bind、unbind、bindings、online、help、profile、inventory、tps、resetpassword、changepassword、setemail 为内置命令，不可重名。</p>
     </template>
   </CollectionShell>
 </template>

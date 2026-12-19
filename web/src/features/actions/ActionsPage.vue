@@ -144,7 +144,7 @@ async function sendAction() {
 <template>
   <PageShell :task="view.task">
     <UiCard title="发送节点动作">
-      <p class="muted">仅显示节点已声明且当前运行配置允许的动作。保存但未重启的权限更改不会提前生效。</p>
+      <p class="muted">仅显示节点已声明且当前运行配置允许的动作；在节点管理中保存权限更改后会立即热更新生效。</p>
 
       <div class="form-grid">
         <UiSelect

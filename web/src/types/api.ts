@@ -370,6 +370,7 @@ export interface SessionState {
   events: AppEvent[];
   streamState: string;
   restartRequired: boolean;
+  configVersion: number;
   configurationError: string;
   previewData: RenderResult | null;
 }

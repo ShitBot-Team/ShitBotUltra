@@ -327,7 +327,7 @@ function sendToTemplatesPreview() {
           />
         </div>
         <p class="muted">
-          先选择网络，再选择该网络内的节点和路由。列表使用当前运行配置，保存后尚未重启的连接不会出现在这里。
+          先选择网络，再选择该网络内的节点和路由。列表使用当前运行配置，新增或修改并保存后会立即同步更新。
         </p>
         <UiTextarea
           label="插件配置 JSON"

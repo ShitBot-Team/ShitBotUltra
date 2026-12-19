@@ -35,6 +35,6 @@ const emit = defineEmits<{
     </button>
     <UiBadge v-if="dirty" tone="warning">有未保存的修改</UiBadge>
     <UiBadge v-else>已与文件同步</UiBadge>
-    <p class="muted">保存时校验引用关系并备份；运行中的连接保持到重启。</p>
+    <p class="muted">保存时校验引用关系并备份；运行时配置保存后立即热更新生效并持久化至缓存与数据库。</p>
   </div>
 </template>

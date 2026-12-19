@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { coreAPI } from '@/api/core';
 import AppIcon from '@/components/AppIcon.vue';
 import PageShell from '@/components/PageShell.vue';
@@ -23,18 +23,12 @@ import type {
   Configuration,
   DatabaseConfig,
   DatabaseStatus,
-  Document,
   NetworkAccessMode,
   NetworkAccessState,
   NetworkAccessUpdatePayload,
   PasswordResetConfig,
   SecretCreateResult,
 } from '@/types/api';
-
-interface ConfigSaveResponse {
-  document: Document;
-  restart_required: boolean;
-}
 
 interface SecretResponse extends SecretCreateResult {
   value?: string;
@@ -442,7 +436,7 @@ async function submitTokenModalAndSaveNetwork() {
       await reloadDoc();
       view.notify(
         res.restart_required
-          ? `已设置强管理员 Token 并切换为「${modeLabel(res.mode)}」，重启 Core 后监听地址生效。`
+          ? `已设置强管理员 Token 并切换为「${modeLabel(res.mode)}」，HTTP 监听配置已变更，需重启 Core 宿主切换底层连接。`
           : `已设置强管理员 Token 并保存「${modeLabel(res.mode)}」配置。`
       );
     } catch (refreshErr) {
@@ -476,7 +470,7 @@ function saveNetworkAccess() {
     await Promise.all([props.context.refresh(), reloadDoc()]);
     view.notify(
       res.restart_required
-        ? `网络监听配置已保存为「${modeLabel(res.mode)}」，重启 Core 后生效。`
+        ? `网络监听配置已保存为「${modeLabel(res.mode)}」，HTTP 监听配置已变更，需重启 Core 宿主切换底层连接。`
         : '网络监听配置已保存。'
     );
   });
@@ -521,14 +515,40 @@ function validateConfig() {
 
 function saveConfig() {
   view.run(async () => {
-    const result = (await api.save(s.text, s.revision)) as unknown as ConfigSaveResponse;
+    const result = await api.save(s.text, s.revision);
     s.text = s.original = result.document.text;
     s.revision = result.document.revision;
     props.context.state.restartRequired = result.restart_required;
     await refreshNetworkAccessState();
-    view.notify('配置已保存并备份。');
+    view.notify(
+      result.restart_required
+        ? '配置已保存并备份。HTTP 监听或数据库存储配置已变更，需重启 Core 宿主切换底层连接。'
+        : '配置已保存并备份，运行时配置已立即热更新生效。'
+    );
   });
 }
+
+watch(
+  () => props.context.state.configVersion,
+  async (next, prev) => {
+    if (!next || next === prev || view.task.busy || configDirty.value) return;
+    try {
+      const [doc, net] = await Promise.all([
+        api.document(),
+        core.networkAccessWithRevision().catch(() => null),
+      ]);
+      if (!configDirty.value && doc.revision !== s.revision) {
+        s.text = s.original = doc.text;
+        s.revision = doc.revision;
+      }
+      if (net && !networkDirty.value) {
+        syncNetworkForm(net.data, net.revision);
+      }
+    } catch {
+      // Leave editor untouched if background sync fails.
+    }
+  }
+);
 
 function exportDraft() {
   const url = URL.createObjectURL(new Blob([s.text], { type: 'application/yaml;charset=utf-8' }));
@@ -564,12 +584,12 @@ function toggleWebUI() {
     const enabled = !props.context.state.webui.enabled;
     if (
       !enabled &&
-      !confirm('关闭后刷新页面将无法打开控制台，需要通过管理 API 或重启宿主恢复。继续？')
+      !confirm('关闭后刷新页面将无法打开控制台，且该设置会持久化保存；需要通过管理 API（PUT /api/v1/webui）重新开启。继续？')
     ) {
       return;
     }
     props.context.state.webui = await core.setWebUI(enabled);
-    view.notify('本次会话的页面开关已更新。');
+    view.notify('页面服务开关已更新并持久化，立即生效。');
   });
 }
 
@@ -1043,7 +1063,7 @@ async function submitSmtpTest() {
 
     <UiCard title="数据库存储配置">
       <p class="muted">
-        支持 SQLite（内置单文件）、MySQL 8+ 与 PostgreSQL 14+。修改驱动或连接串并保存后需重启 Core 生效；建议先在下方创建 <code>.dsn</code> 凭据文件（填入 <code>file:db.dsn</code>），避免把数据库密码明文放进 <code>config.yaml</code>。
+        支持 SQLite（内置单文件）、MySQL 8+ 与 PostgreSQL 14+。修改驱动或连接串并保存后需重启 Core 宿主切换底层连接；建议先在下方创建 <code>.dsn</code> 凭据文件（填入 <code>file:db.dsn</code>），避免把数据库密码明文放进 <code>config.yaml</code>。
       </p>
       <div v-if="dbStatus" class="actions">
         <UiStatusBadge :value="dbStatus.connected ? 'connected' : 'error'" />
@@ -1179,7 +1199,7 @@ async function submitSmtpTest() {
 
     <UiCard title="页面服务">
       <p class="muted">
-        本次会话的页面开关不改变管理 API；下次启动的默认值由配置中的 webui 控制。
+        切换页面服务开关会立即生效，并持久化同步至缓存、数据库与 config.yaml（不影响管理 API）。
       </p>
       <div class="actions">
         <UiStatusBadge :value="context.state.webui.enabled ? 'enabled' : 'disabled'" />

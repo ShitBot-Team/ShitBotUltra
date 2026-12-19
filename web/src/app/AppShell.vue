@@ -770,7 +770,7 @@ function copyChangedToken() {
         </div>
 
         <p v-if="ctx.state.restartRequired" class="notice warning" role="status">
-          配置已保存，等待宿主重启后生效。连接状态与业务操作仍使用当前运行配置。
+          HTTP 监听或数据库存储配置已变更，需重启 Core 宿主切换底层连接。
         </p>
 
         <div v-if="state.changedNotice" class="notice" role="status">

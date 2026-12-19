@@ -19,7 +19,7 @@ import { coreAPI } from '@/api/core';
 import { usePage } from '@/composables/usePage';
 import { useSettings } from '@/composables/useSettings';
 import { bindingsAPI } from '@/features/bindings/api';
-import { date } from '@/utils/format';
+import { clone, date } from '@/utils/format';
 import type {
   AppContext,
   Binding,
@@ -44,6 +44,7 @@ const selectedGroupId = ref('');
 const activeTab = ref<GroupTab>('policy');
 
 const createModalOpen = ref(false);
+const createError = ref('');
 const createForm = reactive<ServerGroupConfig>({
   id: '',
   name: '',
@@ -61,10 +62,7 @@ const simForm = reactive({ command_name: '', argsText: '', player_name: '', rout
 const simResult = ref<CommandSimulationResult | null>(null);
 
 const view = usePage(props.context, {
-  load: async () => {
-    const ok = await settings.load();
-    if (ok !== false) await refreshRuntimeGroups();
-  },
+  load: () => settings.load(),
   dirty: () => settings.dirty(),
 });
 
@@ -107,6 +105,7 @@ function validateGroups(groups: ServerGroupConfig[]): void {
 
 const settings = useSettings(props.context, view, 'server_groups', {
   validate: validateGroups,
+  onLoad: () => refreshRuntimeGroups(),
 });
 
 const draftGroups = computed(() => (settings.state.draft ?? []) as ServerGroupConfig[]);
@@ -135,8 +134,11 @@ async function refreshRuntimeGroups() {
   await loadGroupData();
 }
 
+let groupDataVersion = 0;
+
 async function loadGroupData() {
   const id = selectedGroupId.value;
+  const version = ++groupDataVersion;
   if (!id) {
     bindings.value = [];
     blacklist.value = [];
@@ -155,6 +157,7 @@ async function loadGroupData() {
     api.listBlacklist(id, 0).catch(() => ({ items: [] as BlacklistEntry[] })),
     api.diagnoseCommands(id).catch(() => ({ items: [] as CommandDiagnostic[] })),
   ]);
+  if (version !== groupDataVersion || selectedGroupId.value !== id) return;
   bindings.value = bRes.items || [];
   blacklist.value = blRes.items || [];
   diagnostics.value = diagRes.items || [];
@@ -197,6 +200,7 @@ function promoteGroupDraft(id: string) {
 }
 
 function openCreateGroup() {
+  createError.value = '';
   createForm.id = '';
   createForm.name = '';
   createForm.identity_mode = 'online';
@@ -205,18 +209,23 @@ function openCreateGroup() {
   createModalOpen.value = true;
 }
 
-function confirmCreateGroup() {
+async function confirmCreateGroup() {
+  if (view.task.busy) return;
+  createError.value = '';
   const id = createForm.id.trim();
   if (!localID.test(id)) {
+    createError.value = '群组 ID 仅支持 1–64 位字母、数字、点、下划线或短横线';
     view.task.error = true;
-    view.task.message = '群组 ID 仅支持 1–64 位字母、数字、点、下划线或短横线';
+    view.task.message = createError.value;
     return;
   }
-  if (draftGroups.value.some(g => g.id === id)) {
+  if (combinedGroupIds.value.includes(id)) {
+    createError.value = `群组 ${id} 已存在`;
     view.task.error = true;
-    view.task.message = `群组 ${id} 已存在`;
+    view.task.message = createError.value;
     return;
   }
+  const prevDraft = clone(settings.state.draft);
   const next: ServerGroupConfig = {
     id,
     name: createForm.name?.trim() || id,
@@ -226,16 +235,54 @@ function confirmCreateGroup() {
     notes: createForm.notes?.trim() || '',
   };
   settings.state.draft = [...draftGroups.value, next];
-  selectedGroupId.value = id;
-  createModalOpen.value = false;
-  view.notify(`已添加群组 ${id} 到待保存草稿，点击“保存此分区”后生效。`);
+  let saved = false;
+  const ok = await view.run(async () => {
+    saved = await settings.save();
+    if (!saved) return false;
+    createModalOpen.value = false;
+    selectedGroupId.value = id;
+    try {
+      await refreshRuntimeGroups();
+    } catch (refreshErr) {
+      const msg = refreshErr instanceof Error ? refreshErr.message : '未知错误';
+      throw new Error(`已创建并保存群组 ${id}，但刷新运行状态失败：${msg}`);
+    }
+    view.notify(`已创建群组 ${id}，配置已立即生效，无需重启宿主。`);
+    return true;
+  });
+  if (!saved && !ok) {
+    settings.state.draft = prevDraft;
+    if (view.task.error && view.task.message) {
+      createError.value = view.task.message;
+    }
+  }
 }
 
-function deleteDraftGroup(id: string) {
-  if (!confirm(`从 server_groups 移除群组 ${id}？（若有节点仍引用该群组，保存时需先调整节点）`)) return;
+async function deleteDraftGroup(id: string) {
+  if (view.task.busy) return;
+  if (!confirm(`确认从 server_groups 移除并立即保存群组 ${id}？（若有节点仍引用该群组，需先调整节点）`)) return;
+  const prevDraft = clone(settings.state.draft);
+  const prevSelected = selectedGroupId.value;
   settings.state.draft = draftGroups.value.filter(g => g.id !== id);
   if (selectedGroupId.value === id) {
     selectedGroupId.value = combinedGroupIds.value.find(item => item !== id) || '';
+  }
+  let saved = false;
+  const ok = await view.run(async () => {
+    saved = await settings.save();
+    if (!saved) return false;
+    try {
+      await refreshRuntimeGroups();
+    } catch (refreshErr) {
+      const msg = refreshErr instanceof Error ? refreshErr.message : '未知错误';
+      throw new Error(`已移除群组 ${id}，但刷新运行状态失败：${msg}`);
+    }
+    view.notify(`已移除群组 ${id}，配置已立即生效，无需重启宿主。`);
+    return true;
+  });
+  if (!saved && !ok) {
+    settings.state.draft = prevDraft;
+    selectedGroupId.value = prevSelected;
   }
 }
 
@@ -310,7 +357,7 @@ function formatBytes(bytes?: number): string {
         :revision="settings.state.revision"
         :dirty="settings.dirty()"
         :draft="settings.state.draft"
-        @save="view.run(async () => { await settings.save(); await refreshRuntimeGroups(); })"
+        @save="view.run(async () => { const saved = await settings.save(); if (saved) await refreshRuntimeGroups(); })"
         @reload="view.run(() => settings.load())"
       />
 
@@ -383,7 +430,7 @@ function formatBytes(bytes?: number): string {
           v-if="!selectedDraft"
           tone="info"
           title="此群组目前由节点隐式推断并继承全局规则"
-          description="点击下方按钮将该群组升格为显式配置的 server_groups 实体，即可为它单独定制白名单、绑定上限与名称。"
+          description="点击下方按钮将该群组升格为显式配置的 server_groups 实体，即可为它单独定制白名单、绑定上限与名称；保存后立即生效，无需重启宿主。"
         >
           <template #action>
             <button type="button" class="primary" @click="promoteGroupDraft(selectedGroupId)">开启该群组独立策略</button>
@@ -628,8 +675,10 @@ function formatBytes(bytes?: number): string {
     <UiModal
       v-if="createModalOpen"
       title="新建服务器群组"
-      subtitle="创建后可挂载多台服务器连接并隔离白名单与规则。"
+      subtitle="创建后立即生效，无需重启宿主；可挂载多台服务器连接并隔离白名单与规则。"
       size="sm"
+      :busy="view.task.busy"
+      :error="createError"
       @close="createModalOpen = false"
     >
       <div class="form-grid">
@@ -669,9 +718,9 @@ function formatBytes(bytes?: number): string {
         @update:model-value="v => (createForm.whitelist_enabled = v)"
       />
       <template #footer>
-        <button type="button" @click="createModalOpen = false">取消</button>
-        <button type="button" class="primary" :disabled="!createForm.id.trim()" @click="confirmCreateGroup">
-          添加到草稿
+        <button type="button" :disabled="view.task.busy" @click="createModalOpen = false">取消</button>
+        <button type="button" class="primary" :disabled="!createForm.id.trim() || view.task.busy" @click="confirmCreateGroup">
+          创建并立即生效
         </button>
       </template>
     </UiModal>

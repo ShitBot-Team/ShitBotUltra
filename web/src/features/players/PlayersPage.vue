@@ -434,7 +434,7 @@ function deliveryModeLabel(mode: string): string {
       <UiEmpty
         v-if="!context.state.network"
         title="还没有游戏网络"
-        text="先添加服务器节点并重启 Core，随后可在这里查看上报的玩家。"
+        text="请先添加服务器群组或节点并保存，随后可在这里查看上报的玩家。"
       />
 
       <UiTable

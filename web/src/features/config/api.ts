@@ -13,7 +13,7 @@ export function configurationAPI(signal?: AbortSignal) {
     document: () => call<Document>('config'),
     validate: (text: string) => call<ConfigValidateResult>('config/validate', { method: 'POST', body: { text } }),
     save: (text: string, revision: string) =>
-      call<Document>('config', { method: 'PUT', revision, body: { text } }),
+      call<{ document: Document; restart_required: boolean }>('config', { method: 'PUT', revision, body: { text } }),
     secret: (name: string, value: string) =>
       call<SecretCreateResult>('secrets', { method: 'POST', body: { name, value } }),
     settings: () => call<SettingsDocument>('config/sections'),

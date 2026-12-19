@@ -384,7 +384,7 @@ function toggleTargetNode(route: RouteRecord, nodeId: string, checked: boolean):
         请先在“机器人适配器”创建连接。
       </p>
       <p class="muted">
-        不知道会话 ID 时，先启用连接并重启 Core，在目标群 @ 机器人或发送私聊，再点击下方“刷新收到的会话”。未建立路由也能发现会话。
+        不知道会话 ID 时，先保存并启用机器人连接，在目标群 @ 机器人或发送私聊，再点击下方“刷新收到的会话”。未建立路由也能发现会话。
       </p>
       <p v-if="findConnection(config, draft.connection_id)?.type === 'qq.official'" class="muted">
         当前官方适配器通过 WebSocket 接收事件。群和 C2C 的命令回复关联触发消息；游戏转发和定时通知属于主动发送，仍受 QQ 平台权限与配额限制。此适配器不提供普通成员退群自动解绑。

@@ -1,4 +1,4 @@
-import { reactive } from 'vue';
+import { onBeforeUnmount, reactive, watch } from 'vue';
 import { configurationAPI } from '@/features/config/api';
 import { clone, json } from '@/utils/format';
 import type { AppContext, Configuration, ConfigurationSections } from '@/types/api';
@@ -19,6 +19,17 @@ export function useSettings<K extends SectionKey>(
 ) {
   const api = configurationAPI(view.signal);
   const collection = ['nodes', 'connections', 'routes', 'commands', 'tasks'].includes(section);
+  let saving = false;
+  let sawEventDuringSave = false;
+  let ignoreNextOwnEvent = false;
+  let ownSaveTimer: ReturnType<typeof setTimeout> | undefined;
+
+  onBeforeUnmount(() => {
+    if (ownSaveTimer !== undefined) {
+      clearTimeout(ownSaveTimer);
+      ownSaveTimer = undefined;
+    }
+  });
 
   const state = reactive<{
     config: Partial<Configuration>;
@@ -58,18 +69,69 @@ export function useSettings<K extends SectionKey>(
     return true;
   }
 
-  async function save(): Promise<void> {
-    if (state.draft === null) return;
-    // Feature-specific validation reports field mistakes before the request;
-    // Core still validates the complete configuration and its references.
-    await options.validate?.(state.draft as NonNullable<ConfigurationSections[K]>, state.config as Configuration);
-    const result = await api.saveSections(
-      { [section]: clone(state.draft) },
-      state.revision
-    );
-    receive(result);
-    view.notify(result.restart_required ? '已保存并备份，等待宿主重启后生效。' : '已保存，配置与当前运行配置一致。');
+  async function save(): Promise<boolean> {
+    if (state.draft === null) return false;
+    saving = true;
+    sawEventDuringSave = false;
+    ignoreNextOwnEvent = false;
+    if (ownSaveTimer !== undefined) {
+      clearTimeout(ownSaveTimer);
+      ownSaveTimer = undefined;
+    }
+    try {
+      // Feature-specific validation reports field mistakes before the request;
+      // Core still validates the complete configuration and its references.
+      await options.validate?.(state.draft as NonNullable<ConfigurationSections[K]>, state.config as Configuration);
+      const result = await api.saveSections(
+        { [section]: clone(state.draft) },
+        state.revision
+      );
+      receive(result);
+      if (!sawEventDuringSave) {
+        ignoreNextOwnEvent = true;
+        ownSaveTimer = setTimeout(() => {
+          ignoreNextOwnEvent = false;
+          ownSaveTimer = undefined;
+        }, 3000);
+      }
+      view.notify(
+        result.restart_required
+          ? '已保存并备份，HTTP 监听或数据库存储配置已变更，需重启 Core 宿主切换底层连接。'
+          : '已保存，配置已立即热更新生效并持久化至缓存与数据库。'
+      );
+      return true;
+    } finally {
+      saving = false;
+    }
   }
+
+  watch(
+    () => context.state.configVersion,
+    async (next, prev) => {
+      if (!next || next === prev) return;
+      if (saving) {
+        sawEventDuringSave = true;
+        return;
+      }
+      if (ignoreNextOwnEvent) {
+        ignoreNextOwnEvent = false;
+        if (ownSaveTimer !== undefined) {
+          clearTimeout(ownSaveTimer);
+          ownSaveTimer = undefined;
+        }
+        return;
+      }
+      if (state.draft === null || dirty() || view.task.busy) return;
+      try {
+        const result = await api.settings();
+        if (dirty() || view.signal.aborted) return;
+        receive(result);
+        await options.onLoad?.(state.config as Configuration);
+      } catch {
+        // Leave the active form untouched if a background sync fails.
+      }
+    }
+  );
 
   return { state, dirty, load, save };
 }

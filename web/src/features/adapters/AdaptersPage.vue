@@ -348,7 +348,7 @@ function validateAdapters(connections: AdapterRecord[]): void {
     title="机器人适配器"
     singular="适配器"
     modal-size="lg"
-    hint="点击“新建适配器”选择协议卡片并完成配置。保存配置并在 Core 重启后生效。"
+    hint="点击“新建适配器”选择协议卡片并完成配置。保存后立即热更新生效并持久化至缓存与数据库，无需重启 Core。"
     :headers="['连接', '协议', '应用 / 账号', '配置', '运行状态']"
     :create="createAdapter"
     :validate="validateAdapters"
@@ -594,7 +594,7 @@ function validateAdapters(connections: AdapterRecord[]): void {
         <UiEmpty
           v-else
           title="还没有运行中的连接"
-          text="点击上方“新建适配器”添加配置并启用，重启 Core 后生效。"
+          text="点击上方“新建适配器”添加配置并启用，保存后将立即热更新并建立连接。"
         />
         <div class="actions">
           <button type="button" :disabled="view.task.busy" @click="view.run(() => ctx.navigate('routes'))">

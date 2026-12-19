@@ -543,7 +543,7 @@ async function changePage(view: PageView, nextOffset: number) {
           <UiBanner
             :tone="state.snapshot.paused ? 'danger' : 'success'"
             :title="state.snapshot.paused ? '调度器已暂停' : '调度器运行中'"
-            :description="state.snapshot.reason || '运行快照来自 Core 启动时加载的配置，不会反映尚未重启的草稿。'"
+            :description="state.snapshot.reason || '运行快照反映当前正在调度的已保存配置；修改任务并保存后立即热更新生效。'"
           >
             <template #action>
               <button type="button" :disabled="view.task.busy" @click="view.run(loadRuntime)">
@@ -575,7 +575,7 @@ async function changePage(view: PageView, nextOffset: number) {
           <UiEmpty
             v-else
             title="暂无运行任务"
-            text="当前运行配置中没有定时任务；保存任务草稿并重启 Core 后会显示在这里。"
+            text="当前运行配置中没有定时任务；保存任务配置后立即热更新并显示在这里。"
           />
 
           <UiSelect

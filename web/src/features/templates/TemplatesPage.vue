@@ -482,7 +482,7 @@ function generatePreview() {
         {{
           context.state.rendering.enabled
             ? '预览使用所选内容版本与当前样式草稿，可以先预览再保存默认样式。文件编辑须先保存为新草稿。'
-            : '尚未配置 Chromium。配置浏览器路径和精确版本并重启后才能预览。'
+            : '尚未配置 Chromium。请在“渲染设置”配置浏览器路径与版本并保存启用后即可预览。'
         }}
       </p>
       <div class="form-grid">

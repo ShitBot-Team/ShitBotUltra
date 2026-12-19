@@ -129,7 +129,7 @@ const kickAllowedCount = computed(
           <UiBadge>{{ kickAllowedCount }} 个节点允许踢出玩家</UiBadge>
         </div>
         <p class="muted">
-          以上统计来自配置文件，保存后需重启 Core。实际登录拦截取决于节点 login_gate 与游戏端实现；踢人还需要节点授予 player.kick 能力。
+          以上统计来自当前配置，保存后立即热更新生效并持久化至缓存与数据库。实际登录拦截取决于节点 login_gate 与游戏端实现；踢人还需要节点授予 player.kick 能力。
         </p>
         <div class="actions">
           <button type="button" @click="view.run(() => context.navigate('groups'))">

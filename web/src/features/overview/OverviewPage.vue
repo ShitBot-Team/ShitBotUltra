@@ -504,7 +504,7 @@ function navigate(id: string) {
     <section v-if="prefs.showSetup && data && steps.some(step => !step.complete)" class="card setup-card">
       <div class="card-heading">
         <h2>开始连接你的服务器</h2>
-        <p class="muted">先完成配置，再重启 Core 使设置生效。下方步骤以当前运行配置为准。</p>
+        <p class="muted">配置保存后将立即热更新生效，无需重启 Core。下方步骤以当前运行配置为准。</p>
       </div>
       <div class="step-list">
         <div

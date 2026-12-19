@@ -52,6 +52,7 @@ function initial(autoConnecting = false): SessionState {
     events: [],
     streamState: '未连接',
     restartRequired: false,
+    configVersion: 0,
     configurationError: '',
     previewData: null,
   };
@@ -65,6 +66,7 @@ export function createSession(): AppContext {
   let summaryTimer: ReturnType<typeof setTimeout> | undefined;
   let summaryRequest: AbortController | null = null;
   let refreshVersion = 0;
+  let runtimeRefreshVersion = 0;
   const api = coreAPI();
 
   function cancelConnectionRefresh() {
@@ -101,6 +103,7 @@ export function createSession(): AppContext {
   async function refresh() {
     const epoch = sessionGeneration();
     const version = ++refreshVersion;
+    runtimeRefreshVersion++;
     cancelConnectionRefresh();
     const [status, connections, networks, webui, rendering, updates, browser, settings] = await Promise.all([
       api.status(),
@@ -139,10 +142,37 @@ export function createSession(): AppContext {
     }
   }
 
+  async function refreshRuntime() {
+    const epoch = sessionGeneration();
+    const version = ++runtimeRefreshVersion;
+    cancelConnectionRefresh();
+    try {
+      const [status, connections, networks] = await Promise.all([
+        api.status(),
+        api.connections(),
+        api.networks(),
+      ]);
+      if (epoch !== sessionGeneration() || version !== runtimeRefreshVersion) return;
+      Object.assign(state, {
+        status,
+        mustChangeToken: !!status.default_admin_token,
+        publicListener: !!status.public_listener,
+        connections,
+        networks: networks.items,
+      });
+      if (!state.networks.some(item => item.id === state.network)) {
+        state.network = state.networks[0]?.id || '';
+      }
+    } catch {
+      // A later event or manual refresh will recover if a transient read fails.
+    }
+  }
+
   function logout() {
     stopStream();
     cancelConnectionRefresh();
     refreshVersion++;
+    runtimeRefreshVersion++;
     setToken('');
     hooks = null;
     Object.assign(state, initial());
@@ -179,6 +209,8 @@ export function createSession(): AppContext {
           const data = event.data as { restart_required?: boolean };
           state.restartRequired = !!data.restart_required;
           state.configurationError = '';
+          state.configVersion++;
+          void refreshRuntime();
         }
         if (event.type === 'admin_token.changed' && event.data) {
           const data = event.data as { default_admin_token?: boolean; has_custom_admin_token?: boolean };

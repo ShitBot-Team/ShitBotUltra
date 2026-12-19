@@ -112,7 +112,10 @@ async function removeRow(index: number) {
     settings.state.persisted.splice(index, 1);
     try {
       await props.validate?.(current, settings.state.config);
-      await settings.save();
+      const ok = await settings.save();
+      if (ok && props.onLoad) {
+        await props.onLoad(settings.state.config as Configuration);
+      }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       if (!confirm(`直接保存失败（${msg}），是否仅保留在待保存草稿中？`)) {
@@ -148,7 +151,7 @@ async function commitModal(persistNow: boolean) {
       await settings.save();
       if (props.onLoad) await props.onLoad(settings.state.config as Configuration);
     } else {
-      view.notify(`已将 ${props.singular} 暂存到草稿，点击上方“保存此分区”后生效。`);
+      view.notify(`已将 ${props.singular} 暂存到草稿，点击上方“保存此分区”后立即热更新生效。`);
     }
     local.modal = null;
   } catch (error) {
@@ -161,7 +164,12 @@ async function commitModal(persistNow: boolean) {
 }
 
 function handleSave() {
-  view.run(() => settings.save());
+  view.run(async () => {
+    const ok = await settings.save();
+    if (ok && props.onLoad) {
+      await props.onLoad(settings.state.config as Configuration);
+    }
+  });
 }
 
 function handleReload() {
@@ -240,7 +248,7 @@ function handleReload() {
       <UiModal
         v-if="local.modal"
         :title="`${local.modal.mode === 'create' ? '新建' : '编辑'}${singular}`"
-        :subtitle="local.modal.persisted ? '已有标识保持稳定；修改后需保存并重启 Core 生效。' : '填写配置并保存后生效；若需要跨分区联动配置，可先暂存草稿。'"
+        :subtitle="local.modal.persisted ? '已有标识保持稳定；保存修改后立即热更新生效并持久化至缓存与数据库。' : '填写配置并保存后立即热更新生效；若需要跨分区联动配置，可先暂存草稿。'"
         :size="modalSize"
         :busy="local.modal.busy"
         :error="local.modal.error"

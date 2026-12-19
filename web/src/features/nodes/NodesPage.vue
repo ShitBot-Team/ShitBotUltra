@@ -265,7 +265,7 @@ function formatCapabilities(capabilities?: string[]): string {
         <UiEmpty
           v-else
           title="还没有游戏节点连接"
-          text="保存节点配置并重启 Core，再在游戏端填写 Bridge 地址、节点 ID 与凭据。"
+          text="保存节点配置后立即生效，再在游戏端填写 Bridge 地址、节点 ID 与凭据即可连接。"
         />
         <div class="actions">
           <button type="button" :disabled="view.task.busy" @click="view.run(() => ctx.navigate('groups'))">
@@ -275,7 +275,7 @@ function formatCapabilities(capabilities?: string[]): string {
             前往设置消息路由
           </button>
         </div>
-        <p class="muted">此处显示运行状态；新增或修改节点后，在 Core 重启前仍使用旧的运行配置。</p>
+        <p class="muted">此处显示实时运行状态；新增、修改或移除节点并保存后立即热更新生效并持久化至缓存与数据库。</p>
       </UiCard>
     </template>
   </CollectionShell>

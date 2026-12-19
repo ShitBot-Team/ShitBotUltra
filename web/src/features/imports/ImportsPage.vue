@@ -374,7 +374,7 @@ function restoreImport() {
       </div>
 
       <p v-if="selectedSources.length && !validSources" class="muted">
-        每个选中的源文件都需要目标网络。新增网络需重启 Core 后才可用于数据导入。
+        每个选中的源文件都需要目标网络。新增群组或网络保存后立即生效，可直接用于数据导入。
       </p>
     </UiCard>
 
