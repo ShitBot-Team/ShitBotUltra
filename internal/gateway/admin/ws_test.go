@@ -132,7 +132,7 @@ func TestAdminWebSocketTelemetryStream(t *testing.T) {
 	defer srv.Close()
 
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/ws?sbu=sbu-webui"
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
 	conn, _, err := websocket.Dial(ctx, wsURL, nil)
@@ -180,12 +180,17 @@ func TestAdminWebSocketTelemetryStream(t *testing.T) {
 		t.Fatalf("expected positive goroutines count in initial telemetry: %+v", first.Data.HostMetrics)
 	}
 
-	second := readTelemetry()
-	if second.ID != 0 || second.Data.HostMetrics == nil {
-		t.Fatalf("unexpected second telemetry frame: %+v", second)
-	}
-	if !second.Data.HostMetrics.MeasuredAt.After(first.Data.HostMetrics.MeasuredAt) {
-		t.Fatalf("expected second telemetry measured_at (%s) after first (%s)", second.Data.HostMetrics.MeasuredAt, first.Data.HostMetrics.MeasuredAt)
+	// Engine's 2s sampler ticker and WS handler's 2s push ticker are unsynchronized;
+	// wait until a telemetry frame carries a newer sample than the initial frame.
+	var second telemetryFrame
+	for {
+		second = readTelemetry()
+		if second.ID != 0 || second.Data.HostMetrics == nil {
+			t.Fatalf("unexpected subsequent telemetry frame: %+v", second)
+		}
+		if second.Data.HostMetrics.MeasuredAt.After(first.Data.HostMetrics.MeasuredAt) {
+			break
+		}
 	}
 	if second.Data.HostMetrics.CPUPercent == nil {
 		t.Fatalf("expected non-nil cpu_percent in second telemetry frame: %+v", second.Data.HostMetrics)

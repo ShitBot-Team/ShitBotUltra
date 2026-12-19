@@ -223,7 +223,7 @@ func (e *Engine) Adapter(id string) adapter.Adapter {
 }
 
 func (e *Engine) startManagedAdapterLocked(id string, ma *managedAdapter) {
-	if ma == nil || ma.started || e.ctx.Err() != nil {
+	if ma == nil || ma.started || e.closed || e.ctx.Err() != nil {
 		return
 	}
 	childCtx, cancel := context.WithCancel(e.ctx)
@@ -320,7 +320,7 @@ func (e *Engine) reconcileAdapters(plans map[string]adapterPlan) bool {
 		}
 		e.managedAdapters[id] = ma
 		e.Adapters[id] = ma.instance
-		if e.started {
+		if e.started && !e.closed {
 			e.startManagedAdapterLocked(id, ma)
 		}
 	}

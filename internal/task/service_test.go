@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -343,9 +344,9 @@ func TestDailyFallBackRepeatedDSTDeduplicatedByPersistedCursor(t *testing.T) {
 func TestMissedSchedulesNonReplay(t *testing.T) {
 	t.Run("tick_misses_deadline_exceeded_without_replay", func(t *testing.T) {
 		db := openTestDB(t)
-		var execCalls int
+		var execCalls atomic.Int64
 		svc, rec := newTestService(t, db, baseTaskConfig(intervalTask("t1", 60, true)), func(context.Context, config.Task, string) error {
-			execCalls++
+			execCalls.Add(1)
 			return nil
 		})
 		if err := svc.Start(); err != nil {
@@ -371,8 +372,8 @@ func TestMissedSchedulesNonReplay(t *testing.T) {
 		if runs[0].Status != "skipped" || runs[0].ErrorCode != "DEADLINE_EXCEEDED" || runs[0].FinishedAt == nil {
 			t.Fatalf("unexpected skipped run: %+v", runs[0])
 		}
-		if execCalls != 0 {
-			t.Fatalf("expected execute not to be called for missed schedule, got %d calls", execCalls)
+		if got := execCalls.Load(); got != 0 {
+			t.Fatalf("expected execute not to be called for missed schedule, got %d calls", got)
 		}
 		if got := rec.countTopic("tasks.changed"); got != 1 {
 			t.Fatalf("expected 1 tasks.changed event, got %d", got)
@@ -444,9 +445,9 @@ func TestMissedSchedulesNonReplay(t *testing.T) {
 
 	t.Run("worker_skips_run_exceeding_queue_deadline", func(t *testing.T) {
 		db := openTestDB(t)
-		var execCalls int
+		var execCalls atomic.Int64
 		svc, rec := newTestService(t, db, baseTaskConfig(intervalTask("t-late", 60, true)), func(context.Context, config.Task, string) error {
-			execCalls++
+			execCalls.Add(1)
 			return nil
 		})
 		if err := svc.Start(); err != nil {
@@ -468,8 +469,8 @@ func TestMissedSchedulesNonReplay(t *testing.T) {
 		if got.ErrorCode != "DEADLINE_EXCEEDED" || got.FinishedAt == nil {
 			t.Fatalf("unexpected worker skipped run: %+v", got)
 		}
-		if execCalls != 0 {
-			t.Fatalf("expected execute not called, got %d", execCalls)
+		if got := execCalls.Load(); got != 0 {
+			t.Fatalf("expected execute not called, got %d", got)
 		}
 		persisted, err := svc.Get(context.Background(), run.ID)
 		if err != nil || persisted.Status != "skipped" || persisted.ErrorCode != "DEADLINE_EXCEEDED" {
@@ -887,9 +888,9 @@ func TestPauseAndResumeLifecycle(t *testing.T) {
 	t.Run("start_storage_failure_pauses_without_dispatching", func(t *testing.T) {
 		rawDB := openTestDB(t)
 		fdb := &faultyDB{Store: rawDB}
-		var execCalls int
+		var execCalls atomic.Int64
 		svc, rec := newTestService(t, fdb, baseTaskConfig(intervalTask("t1", 60, true)), func(context.Context, config.Task, string) error {
-			execCalls++
+			execCalls.Add(1)
 			return nil
 		})
 		if err := svc.Start(); err != nil {
@@ -916,8 +917,8 @@ func TestPauseAndResumeLifecycle(t *testing.T) {
 				t.Fatal("timed out waiting for service to pause after start failure")
 			}
 		}
-		if execCalls != 0 {
-			t.Fatalf("expected execute not called on start failure, got %d", execCalls)
+		if got := execCalls.Load(); got != 0 {
+			t.Fatalf("expected execute not called on start failure, got %d", got)
 		}
 		svc.mu.Lock()
 		stillRunning := svc.byID["t1"].running
@@ -1032,9 +1033,9 @@ func TestWorkerStatusTransitions(t *testing.T) {
 
 	t.Run("canceled_when_paused_before_worker_dispatch", func(t *testing.T) {
 		db := openTestDB(t)
-		var execCalls int
+		var execCalls atomic.Int64
 		svc, rec := newTestService(t, db, baseTaskConfig(intervalTask("c1", 60, true)), func(context.Context, config.Task, string) error {
-			execCalls++
+			execCalls.Add(1)
 			return nil
 		})
 		if err := svc.Start(); err != nil {
@@ -1058,8 +1059,8 @@ func TestWorkerStatusTransitions(t *testing.T) {
 		if got.ErrorCode != "CANCELED" || got.StartedAt != nil || got.FinishedAt == nil {
 			t.Fatalf("unexpected canceled run: %+v", got)
 		}
-		if execCalls != 0 {
-			t.Fatalf("expected execute not called on paused canceled run, got %d", execCalls)
+		if got := execCalls.Load(); got != 0 {
+			t.Fatalf("expected execute not called on paused canceled run, got %d", got)
 		}
 	})
 
@@ -1266,8 +1267,14 @@ func TestScheduledTickDispatchDuplicateAndStorageFailure(t *testing.T) {
 
 		svc.tick()
 
-		if !svc.Snapshot().Paused {
-			t.Fatal("expected service to pause when tick insert fails")
+		deadline := time.NewTimer(5 * time.Second)
+		defer deadline.Stop()
+		for !svc.Snapshot().Paused || rec.countTopic("tasks.paused") < 1 {
+			select {
+			case <-rec.ch:
+			case <-deadline.C:
+				t.Fatalf("timed out waiting for paused state and tasks.paused event (paused=%v, events=%d)", svc.Snapshot().Paused, rec.countTopic("tasks.paused"))
+			}
 		}
 		if got := rec.countTopic("tasks.paused"); got != 1 {
 			t.Fatalf("expected 1 tasks.paused event, got %d", got)
@@ -1296,11 +1303,11 @@ func TestWorkerFinishStorageFailurePausesService(t *testing.T) {
 
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
-	for !svc.Snapshot().Paused {
+	for !svc.Snapshot().Paused || rec.countTopic("tasks.paused") < 1 {
 		select {
 		case <-rec.ch:
 		case <-deadline.C:
-			t.Fatal("timed out waiting for service to pause after finish storage failure")
+			t.Fatalf("timed out waiting for service to pause after finish storage failure (paused=%v, events=%d)", svc.Snapshot().Paused, rec.countTopic("tasks.paused"))
 		}
 	}
 	if got := rec.countTopic("tasks.paused"); got != 1 {

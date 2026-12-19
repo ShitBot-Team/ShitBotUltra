@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,7 +20,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-func startFakeAdminSMTP(t *testing.T) (host string, port int, captured *[]string) {
+func startFakeAdminSMTP(t *testing.T) (host string, port int, captured func() []string) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -85,7 +86,11 @@ func startFakeAdminSMTP(t *testing.T) (host string, port int, captured *[]string
 		}
 	}()
 	addr := ln.Addr().(*net.TCPAddr)
-	return "127.0.0.1", addr.Port, &messages
+	return "127.0.0.1", addr.Port, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(messages)
+	}
 }
 
 func TestAdminPasswordResetEndpointsAndSMTP(t *testing.T) {
@@ -234,8 +239,8 @@ func TestAdminPasswordResetEndpointsAndSMTP(t *testing.T) {
 	if recSMTP.Code != http.StatusOK {
 		t.Fatalf("expected 200 from test-smtp, got %d: %s", recSMTP.Code, recSMTP.Body.String())
 	}
-	if len(*captured) != 1 {
-		t.Fatalf("expected 1 test email delivered to fake SMTP, got %d", len(*captured))
+	if got := len(captured()); got != 1 {
+		t.Fatalf("expected 1 test email delivered to fake SMTP, got %d", got)
 	}
 
 	// 3. Set recovery email and verify list.

@@ -68,6 +68,7 @@ type Engine struct {
 	managedAdapters map[string]*managedAdapter
 	adapterRegistry *registry.Registry
 	started         bool
+	closed          bool
 	adminTokenMu    sync.RWMutex
 	otherSecrets    map[string]bool
 	logger      *slog.Logger
@@ -339,9 +340,11 @@ func (e *Engine) Start() error {
 		}(queue)
 	}
 	e.adaptersMu.Lock()
-	e.started = true
-	for id, ma := range e.managedAdapters {
-		e.startManagedAdapterLocked(id, ma)
+	if !e.closed {
+		e.started = true
+		for id, ma := range e.managedAdapters {
+			e.startManagedAdapterLocked(id, ma)
+		}
 	}
 	e.adaptersMu.Unlock()
 	if e.Telemetry != nil {
@@ -393,6 +396,10 @@ func (e *Engine) Start() error {
 
 func (e *Engine) Close() {
 	e.closeOnce.Do(func() {
+		e.adaptersMu.Lock()
+		e.closed = true
+		e.started = false
+		e.adaptersMu.Unlock()
 		e.cancel()
 		if e.Tasks != nil {
 			e.Tasks.Close()

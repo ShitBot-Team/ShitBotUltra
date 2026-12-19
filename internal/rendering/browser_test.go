@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -340,12 +341,13 @@ func TestBrowserManagerNpmMirrorChannelJSONWithoutDownloadsAndDirFallback(t *tes
 	}
 	defer mgr.Close()
 
-	lkgStatus := http.StatusOK
+	var lkgStatus atomic.Int64
+	lkgStatus.Store(http.StatusOK)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/last-known-good-versions.json":
-			if lkgStatus != http.StatusOK {
-				http.Error(w, "not found", lkgStatus)
+			if status := int(lkgStatus.Load()); status != http.StatusOK {
+				http.Error(w, "not found", status)
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -383,7 +385,7 @@ func TestBrowserManagerNpmMirrorChannelJSONWithoutDownloadsAndDirFallback(t *tes
 		t.Fatalf("got URL %q, want %q", versions.Items[0].URL, wantURL)
 	}
 
-	lkgStatus = http.StatusNotFound
+	lkgStatus.Store(http.StatusNotFound)
 	fallbackVersions, err := mgr.Versions(context.Background(), SourceNpmMirror)
 	if err != nil {
 		t.Fatal(err)

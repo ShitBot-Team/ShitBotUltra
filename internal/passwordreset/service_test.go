@@ -934,9 +934,11 @@ func TestChangePasswordAndDisabledAndBridgeReject(t *testing.T) {
 	db := openTestSQLite(t)
 
 	var gotChange bridge.PasswordChangeRequest
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
 	rejectNext := false
 	svc := New(Dependencies{
-		DB: db,
+		DB:  db,
+		Now: func() time.Time { return now },
 		Settings: Settings{
 			Enabled:       true,
 			ExecutionMode: "bridge",
@@ -965,6 +967,7 @@ func TestChangePasswordAndDisabledAndBridgeReject(t *testing.T) {
 		t.Fatalf("unexpected ChangePassword result: req=%+v out=%+v", gotChange, out)
 	}
 
+	now = now.Add(time.Second)
 	rejectNext = true
 	if _, err := svc.ChangePassword(ctx, ChangeInput{
 		NetworkID:   "net1",
