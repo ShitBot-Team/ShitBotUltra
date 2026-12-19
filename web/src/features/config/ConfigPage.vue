@@ -904,11 +904,11 @@ async function submitSmtpTest() {
           />
           <UiSelect
             label="执行方式 (execution_mode)"
-            :model-value="prSettings.state.draft.execution_mode || 'auto'"
+            :model-value="prSettings.state.draft.execution_mode || 'bridge'"
             :items="[
+              { value: 'bridge', label: '仅 MC Bridge 直接转发至子服（默认，推荐）· bridge' },
               { value: 'auto', label: '自动（优先 Bridge，回退指令）· auto' },
-              { value: 'bridge', label: '仅 MC Bridge 协议 · bridge' },
-              { value: 'command', label: '仅控制台指令模板 · command' },
+              { value: 'command', label: '仅控制台指令模板（兼容旧版）· command' },
             ]"
             @update:model-value="v => { prSettings.state.draft!.execution_mode = v; }"
           />
@@ -924,7 +924,7 @@ async function submitSmtpTest() {
             :model-value="prSettings.state.draft.target_node_id || ''"
             placeholder="自动选择在线支持节点"
             :items="configuredNodes.map(node => ({ value: node.id, label: `${node.id} (${node.network_id})` }))"
-            hint="留空则按网络自动挑选具备 password.reset 或 command.execute 权限的节点。"
+            hint="留空则优先转发至玩家当前在线且支持 password.reset / password.change 的后端子服节点（自动避开代理端）。"
             @update:model-value="v => { prSettings.state.draft!.target_node_id = v; }"
           />
         </div>

@@ -693,6 +693,9 @@ function deliveryModeLabel(mode: string): string {
         <p>
           投递渠道：{{ (s.resetModal.outcome.delivered_via || []).join('、') || s.resetModal.outcome.delivery_mode }}
         </p>
+        <p v-if="s.resetModal.outcome.require_force_change">
+          强制改密：已要求（插件已执行：{{ s.resetModal.outcome.force_change_applied ? '是' : '否' }}）
+        </p>
         <div v-if="s.resetModal.outcome.generated_password" class="generated-password-row">
           <div>
             <small>新临时密码（仅显示这一次）：</small>

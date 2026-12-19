@@ -189,7 +189,12 @@ async function sendAction() {
 
       <div v-if="s.type === 'permission.check' || s.type === 'placeholder.resolve'" class="form-section">
         <h3>平台参数</h3>
-        <p class="muted">参数字段由对应游戏平台 / MC API 扩展约定，请按该实现填写。</p>
+        <p v-if="s.type === 'permission.check'" class="muted">
+          Bridge v1 字段：<code>{"player":{"name":"Steve","identity_mode":"offline"},"permission":"sbu.admin"}</code>（也兼容 <code>node</code>）。
+        </p>
+        <p v-else class="muted">
+          Bridge v1 字段：<code>{"player":{"name":"Steve","identity_mode":"offline"},"text":"%player_name%"}</code>。
+        </p>
         <UiTextarea
           label="参数 JSON"
           v-model="s.payload"
