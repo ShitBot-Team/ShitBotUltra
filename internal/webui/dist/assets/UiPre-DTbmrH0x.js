@@ -1,1 +1,0 @@
-import{J as e,T as t,d as n,h as r,s as i,y as a}from"./format-6Am8kT7T.js";var o={class:`output`},s=a({__name:`UiPre`,props:{value:{}},setup(a){let s=a,c=n(()=>typeof s.value==`string`?s.value:i(s.value));return(n,i)=>(t(),r(`pre`,o,e(c.value),1))}});export{s as t};

@@ -60,36 +60,12 @@ async function retryLocalhost() {
       <AppIcon :name="theme.state.value === 'dark' ? 'sun' : 'moon'" />
     </button>
 
-    <div class="login-story">
+    <form class="login-card" :aria-busy="form.busy" @submit.prevent="login">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">
-          <img src="/logo.png" alt="" width="28" height="28">
-        </span>
+        <img src="/logo.png" alt="" width="34" height="34">
         <span>ShitBotUltra</span>
       </div>
-      <h1>ShitBotUltra 控制台</h1>
-      <p class="muted">统一管理 Minecraft 服务器、机器人连接与玩家数据。</p>
-      <div class="login-features">
-        <div class="login-feature">
-          <AppIcon name="server" :size="17" />
-          <span>统一管理游戏节点与群服消息</span>
-        </div>
-        <div class="login-feature">
-          <AppIcon name="plug" :size="17" />
-          <span>连接 OneBot 与 QQ 官方机器人</span>
-        </div>
-        <div class="login-feature">
-          <AppIcon name="shield" :size="17" />
-          <span>本机（localhost）免 Token 直连，局域网与公网强制 Token 鉴权</span>
-        </div>
-      </div>
-    </div>
-
-    <form class="login-card" :aria-busy="form.busy" @submit.prevent="login">
-      <div class="login-card-icon" aria-hidden="true">
-        <AppIcon name="terminal" />
-      </div>
-      <h2>欢迎回到控制台</h2>
+      <h1>连接控制台</h1>
       <p class="muted">
         {{
           onLoopback

@@ -154,7 +154,7 @@ function formatCapabilities(capabilities?: string[]): string {
     title="服务器节点"
     singular="服务器节点"
     modal-size="lg"
-    hint="点击“新建服务器节点”在弹窗中填写配置。每个身份网络须恰好设置一个“玩家会话权威”节点。"
+    hint="每个群组只能有一个玩家会话权威节点。"
     :headers="['节点', '网络 / 服务器', '身份模式', '职责', '当前连接']"
     :create="createNode"
     :validate="validateNodes"
@@ -232,16 +232,16 @@ function formatCapabilities(capabilities?: string[]): string {
         </p>
       </div>
 
-      <div class="form-section">
-        <h3>允许的游戏动作</h3>
+      <details class="form-section node-advanced">
+        <summary>允许的游戏动作</summary>
         <UiChoices
           label="Core 可请求的动作"
           :model-value="draft.actions"
           :items="actionChoices"
           @update:model-value="value => (draft.actions = value as NodeAction[])"
         />
-        <p class="muted">实际可用动作取配置授权与游戏端声明能力的交集。</p>
-      </div>
+        <p class="muted">只有 Core 和游戏端都允许的动作才会生效。</p>
+      </details>
     </template>
 
     <template #extra="{ context: ctx, view }">
@@ -275,8 +275,11 @@ function formatCapabilities(capabilities?: string[]): string {
             前往设置消息路由
           </button>
         </div>
-        <p class="muted">此处显示实时运行状态；新增、修改或移除节点并保存后立即热更新生效并持久化至缓存与数据库。</p>
       </UiCard>
     </template>
   </CollectionShell>
 </template>
+
+<style scoped>
+.node-advanced > summary { cursor: pointer; margin-bottom: 8px; font-weight: 600; }
+</style>

@@ -17,7 +17,13 @@ export default defineConfig({
   build: {
     outDir: '../internal/webui/dist',
     emptyOutDir: true,
-    sourcemap: false
+    sourcemap: false,
+    rolldownOptions: {
+      output: {
+        // Go embed skips files whose basename starts with "_" or ".".
+        chunkFileNames: 'assets/chunk-[name]-[hash].js',
+      },
+    },
   },
   server: {
     proxy: {

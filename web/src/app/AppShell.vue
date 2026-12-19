@@ -11,17 +11,8 @@ import { useTheme } from '@/composables/useTheme';
 import { findRoute, groups, routes, type RouteDef } from './routes';
 import type { AppContext, ReleaseNoteEntry } from '@/types/api';
 
-const COMPACT_KEY = 'sbu.sidebar.compact';
 const LAST_SEEN_VERSION_KEY = 'sbu.lastSeenCoreVersion';
 const SEMVER_PATTERN = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
-
-function loadCompactPref(): boolean {
-  try {
-    return localStorage.getItem(COMPACT_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
 
 const props = defineProps<{
   context: AppContext;
@@ -29,17 +20,15 @@ const props = defineProps<{
 
 const ctx = props.context;
 const theme = useTheme();
-const viewport = window.matchMedia('(max-width: 820px)');
+const dockIds = ['overview', 'nodes', 'adapters'] as const;
+const dockRoutes = dockIds.map(id => findRoute(id)!);
+const dockLabels = { overview: '概览', nodes: '服务器', adapters: '机器人' } as const;
 
 const state = reactive<{
   route: RouteDef;
   search: string;
   searchOpen: boolean;
   searchIndex: number;
-  collapsed: Record<string, boolean>;
-  compact: boolean;
-  mobile: boolean;
-  narrow: boolean;
   error: string;
   loading: boolean;
   newToken: string;
@@ -63,10 +52,6 @@ const state = reactive<{
   search: '',
   searchOpen: false,
   searchIndex: 0,
-  collapsed: {},
-  compact: loadCompactPref(),
-  mobile: false,
-  narrow: viewport.matches,
   error: '',
   loading: false,
   newToken: '',
@@ -93,15 +78,23 @@ let disposed = false;
 let lastCheckedVersion = '';
 
 const groupLabelMap = new Map(groups.map(group => [group.id, group.label]));
+const sidebarGroups = groups.map(group => ({
+  ...group,
+  routes: routes.filter(route => route.group === group.id),
+}));
+const collapsedGroups = reactive(new Set<string>());
+let searchTrigger: HTMLElement | null = null;
 
-const navGroupSections = computed(() =>
-  groups
-    .map(group => ({
-      group,
-      items: routes.filter(route => route.group === group.id),
-    }))
-    .filter(item => item.items.length > 0)
-);
+function toggleGroup(id: string) {
+  if (collapsedGroups.has(id)) collapsedGroups.delete(id);
+  else collapsedGroups.add(id);
+}
+
+watch(() => state.route.group, group => collapsedGroups.delete(group));
+watch(() => state.searchIndex, async index => {
+  await nextTick();
+  document.getElementById(`quick-result-${index}`)?.scrollIntoView({ block: 'nearest' });
+});
 
 const searchResults = computed(() => {
   const query = state.search.trim().toLowerCase();
@@ -149,10 +142,6 @@ function onWsPillClick() {
   }
 }
 
-const currentGroupLabel = computed(
-  () => groupLabelMap.get(state.route.group) || '控制台'
-);
-
 const bt = computed(() => ctx.state.browser?.task || { phase: 'idle', progress: 0 });
 const up = computed(() => ctx.state.updates);
 const updateAvailable = computed(() => !!up.value.release?.available);
@@ -168,19 +157,6 @@ const taskButtonLabel = computed(() =>
       : '任务中心'
 );
 
-function setCompact(next: boolean) {
-  state.compact = next;
-  try {
-    localStorage.setItem(COMPACT_KEY, state.compact ? '1' : '0');
-  } catch {
-    /* ignore storage unavailable */
-  }
-}
-
-function toggleCompact() {
-  setCompact(!state.compact);
-}
-
 function browserPhaseLabel(phase?: string): string {
   const labels: Record<string, string> = {
     idle: '空闲',
@@ -194,33 +170,33 @@ function browserPhaseLabel(phase?: string): string {
   return (phase && labels[phase]) || phase || '空闲';
 }
 
-function resize(event: MediaQueryListEvent) {
-  state.narrow = event.matches;
-  if (!event.matches) state.mobile = false;
-}
-
-function closeMenu() {
-  state.mobile = false;
-  nextTick(() => document.getElementById('menu-toggle')?.focus());
-}
-
-async function openSearch() {
-  if (ctx.state.wsModalOpen || (ctx.state.publicListener && ctx.state.mustChangeToken)) return;
+async function openSearch(event?: MouseEvent) {
+  if (state.searchOpen) return;
+  if (state.whatsChangedOpen || ctx.state.wsModalOpen || (ctx.state.publicListener && ctx.state.mustChangeToken)) return;
+  searchTrigger = event?.currentTarget instanceof HTMLElement
+    ? event.currentTarget
+    : (document.activeElement instanceof HTMLElement ? document.activeElement : null);
   state.tasksOpen = false;
   state.appearanceOpen = false;
   state.search = '';
   state.searchIndex = 0;
   state.searchOpen = true;
   await nextTick();
-  document.getElementById('quick-search-input')?.focus();
+  const fromMobileDock = event?.currentTarget instanceof HTMLElement && event.currentTarget.id === 'dock-more';
+  if (fromMobileDock) {
+    document.querySelector<HTMLElement>('[aria-label="全部功能"] .modal-close')?.focus();
+  } else {
+    document.getElementById('quick-search-input')?.focus();
+  }
 }
 
 function closeSearch() {
   state.searchOpen = false;
+  void nextTick(() => searchTrigger?.focus());
 }
 
 function selectSearchResult(id: string) {
-  state.searchOpen = false;
+  closeSearch();
   void navigate(id);
 }
 
@@ -253,18 +229,6 @@ watch(
   }
 );
 
-watch(
-  () => state.mobile,
-  value => {
-    document.body.classList.toggle('navigation-open', value);
-    if (value) {
-      nextTick(() =>
-        document.querySelector<HTMLElement>('#sidebar .nav-item.active, #sidebar .nav-item')?.focus()
-      );
-    }
-  }
-);
-
 async function navigate(id: string, fromHash = false) {
   const route = findRoute(id);
   if (!route) {
@@ -273,9 +237,10 @@ async function navigate(id: string, fromHash = false) {
     return;
   }
   if (page.value && route.id === state.route.id) {
+    collapsedGroups.delete(route.group);
     navigation++;
     state.loading = false;
-    state.mobile = false;
+    state.searchOpen = false;
     if (!fromHash && location.hash !== '#/' + id) history.pushState(null, '', '#/' + id);
     return;
   }
@@ -291,7 +256,6 @@ async function navigate(id: string, fromHash = false) {
     if (ticket !== navigation || disposed) return;
     page.value = module.default;
     state.route = route;
-    state.mobile = false;
     state.tasksOpen = false;
     state.appearanceOpen = false;
     state.searchOpen = false;
@@ -333,32 +297,12 @@ function onKeydown(event: KeyboardEvent) {
   } else if (event.key === 'Escape' && state.searchOpen) {
     event.preventDefault();
     closeSearch();
-  } else if (event.key === 'Escape' && state.mobile) {
-    event.preventDefault();
-    closeMenu();
   } else if (event.key === 'Escape' && state.tasksOpen) {
     event.preventDefault();
     state.tasksOpen = false;
   } else if (event.key === 'Escape' && state.appearanceOpen) {
     event.preventDefault();
     state.appearanceOpen = false;
-  } else if (event.key === 'Tab' && state.mobile && state.narrow) {
-    const elements = Array.from(
-      document.querySelectorAll<HTMLElement>(
-        '#sidebar a[href], #sidebar button:not(:disabled), #sidebar input:not(:disabled)'
-      )
-    ).filter(element => element.offsetParent !== null);
-    const first = elements[0];
-    const last = elements[elements.length - 1];
-    if (!first || !last) return;
-    const outside = !document.getElementById('sidebar')?.contains(document.activeElement);
-    if (event.shiftKey && (document.activeElement === first || outside)) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && (document.activeElement === last || outside)) {
-      event.preventDefault();
-      first.focus();
-    }
   }
 }
 
@@ -462,7 +406,6 @@ onMounted(() => {
   window.addEventListener('beforeunload', onBeforeUnload);
   window.addEventListener('keydown', onKeydown);
   window.addEventListener('click', onDocClick);
-  viewport.addEventListener('change', resize);
 });
 
 onBeforeUnmount(() => {
@@ -472,8 +415,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', onBeforeUnload);
   window.removeEventListener('keydown', onKeydown);
   window.removeEventListener('click', onDocClick);
-  viewport.removeEventListener('change', resize);
-  document.body.classList.remove('navigation-open');
   ctx.setNavigate(() => {});
 });
 
@@ -532,119 +473,74 @@ function copyChangedToken() {
 </script>
 
 <template>
-  <div :class="['shell', state.mobile && 'menu-open', state.compact && 'compact']">
+  <div class="shell">
     <a href="#main-content" class="skip-link" @click.prevent="skipToMain">跳到主要内容</a>
-    <button
-      v-if="state.mobile"
-      type="button"
-      class="sidebar-backdrop"
-      aria-label="关闭导航"
-      :tabindex="-1"
-      @click="closeMenu"
-    />
-
-    <aside
-      id="sidebar"
-      class="sidebar"
-      :role="state.mobile && state.narrow ? 'dialog' : undefined"
-      :aria-modal="state.mobile && state.narrow ? 'true' : undefined"
-      aria-label="控制台导航"
-    >
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">
-          <img src="/logo.png" alt="" width="28" height="28">
-        </span>
-        <div class="brand-name">
-          ShitBotUltra
-          <small>控制台</small>
-        </div>
-      </div>
-
-      <button
-        class="sidebar-edge-toggle"
-        type="button"
-        :title="state.compact ? '展开侧边栏' : '收起侧边栏'"
-        :aria-label="state.compact ? '展开侧边栏' : '收起侧边栏'"
-        :aria-expanded="!state.compact"
-        @click="toggleCompact"
-      >
-        <AppIcon :name="state.compact ? 'chevron' : 'chevronLeft'" :size="15" />
+    <aside class="console-sidebar" aria-label="桌面侧栏" :inert="state.searchOpen">
+      <a class="brand" href="#/overview" @click.prevent="navigate('overview')">
+        <img src="/logo.png" alt="" width="28" height="28">
+        <span>ShitBotUltra</span>
+      </a>
+      <button class="sidebar-search" type="button" aria-haspopup="dialog" @click="openSearch">
+        <AppIcon name="search" :size="16" />
+        <span>查找功能</span>
+        <kbd aria-hidden="true">Ctrl K</kbd>
       </button>
 
-      <nav aria-label="主要导航">
-        <div v-for="{ group, items } in navGroupSections" :key="group.id" class="nav-group">
+      <nav aria-label="主要导航" class="sidebar-navigation">
+        <section v-for="group in sidebarGroups" :key="group.id" class="sidebar-group">
           <button
-            class="nav-group-label"
             type="button"
-            :aria-expanded="!state.collapsed[group.id]"
-            @click="state.collapsed[group.id] = !state.collapsed[group.id]"
+            class="sidebar-group-label"
+            :class="{ 'group-current': group.id === state.route.group }"
+            :aria-expanded="!collapsedGroups.has(group.id)"
+            :aria-controls="`sidebar-${group.id}`"
+            @click="toggleGroup(group.id)"
           >
-            <span>{{ group.label }}</span>
-            <span aria-hidden="true">{{ state.collapsed[group.id] ? '+' : '−' }}</span>
+            {{ group.label }}
+            <AppIcon :name="collapsedGroups.has(group.id) ? 'chevron' : 'chevronDown'" :size="14" />
           </button>
-          <template v-if="!state.collapsed[group.id] || state.compact">
+          <div v-show="!collapsedGroups.has(group.id)" :id="`sidebar-${group.id}`">
             <a
-              v-for="route in items"
+              v-for="route in group.routes"
               :key="route.id"
               :href="`#/${route.id}`"
-              :class="['nav-item', state.route.id === route.id && 'active']"
-              :title="route.title"
-              :aria-label="route.title"
+              class="sidebar-link"
               :aria-current="state.route.id === route.id ? 'page' : undefined"
               @click.prevent="navigate(route.id)"
             >
-              <AppIcon :name="route.icon" :size="state.compact ? 20 : 18" />
-              <span>{{ route.title }}</span>
+              <AppIcon :name="route.icon" :size="17" />
+              {{ route.title }}
             </a>
-          </template>
-        </div>
+          </div>
+        </section>
       </nav>
-
-      <div class="sidebar-bottom">
-        <button
-          class="ghost sidebar-logout"
-          type="button"
-          :title="state.compact ? '退出连接' : undefined"
-          aria-label="退出连接"
-          @click="logout"
-        >
-          <AppIcon name="logout" :size="16" />
-          <span>退出连接</span>
+      <div class="sidebar-footer">
+        <button type="button" class="sidebar-link" @click="logout">
+          <AppIcon name="logout" :size="16" /> 退出连接
         </button>
       </div>
     </aside>
-
-    <div class="workspace" :inert="state.mobile && state.narrow ? true : undefined">
+    <div class="workspace" :inert="state.searchOpen">
       <header class="topbar">
-        <div class="breadcrumb">
-          <button
-            id="menu-toggle"
-            class="menu-toggle icon-button"
-            type="button"
-            aria-label="打开导航"
-            aria-controls="sidebar"
-            :aria-expanded="state.mobile"
-            @click="state.mobile = true"
-          >
-            <AppIcon name="menu" />
-          </button>
-          <span>{{ currentGroupLabel }}</span>
-          <AppIcon name="chevron" :size="14" />
-          <strong>{{ state.route.title }}</strong>
-        </div>
-
+        <a class="brand mobile-brand" href="#/overview" @click.prevent="navigate('overview')">
+          <img src="/logo.png" alt="" width="26" height="26">
+          <span>ShitBotUltra</span>
+        </a>
+        <span class="desktop-crumb">{{ groupLabelMap.get(state.route.group) }}</span>
         <div class="topbar-actions">
           <button
+            v-if="ctx.state.publicListener"
             type="button"
             class="topbar-listener-pill"
-            :title="ctx.state.publicListener ? '当前非本机监听，点击配置局域网/公网与主机白名单' : '当前仅本机回环监听，点击可切换局域网或公网访问'"
+            title="当前开放远程监听，点击查看配置"
             @click="navigate('config')"
           >
-            <AppIcon :name="ctx.state.publicListener ? 'globe' : 'lock'" :size="13" />
-            <span>{{ ctx.state.publicListener ? '远程监听' : '仅本机' }}</span>
+            <AppIcon name="globe" :size="13" />
+            <span>远程监听</span>
           </button>
           <button
             type="button"
+            v-if="ctx.state.ws.phase !== 'connected'"
             :class="['topbar-ws-pill', wsPillClass]"
             :title="wsPillTitle"
             @click="onWsPillClick"
@@ -652,7 +548,7 @@ function copyChangedToken() {
             {{ wsPillLabel }}
           </button>
 
-          <div class="topbar-task-wrap">
+          <div v-if="activeCount || up.last_error || updateAvailable" class="topbar-task-wrap">
             <button
               :class="['topbar-task-button', activeCount > 0 && 'active']"
               type="button"
@@ -712,62 +608,45 @@ function copyChangedToken() {
             </div>
           </div>
 
-          <span class="topbar-divider" aria-hidden="true" />
-          <button
-            class="icon-button"
-            type="button"
-            title="搜索功能 · Ctrl K"
-            aria-label="搜索功能"
-            @click="openSearch"
-          >
-            <AppIcon name="search" :size="18" />
-          </button>
-          <button
-            class="icon-button"
-            type="button"
-            :title="theme.state.value === 'dark' ? '切换浅色主题' : '切换深色主题'"
-            :aria-label="theme.state.value === 'dark' ? '切换浅色主题' : '切换深色主题'"
-            @click="theme.toggle"
-          >
-            <AppIcon :name="theme.state.value === 'dark' ? 'sun' : 'moon'" :size="18" />
-          </button>
           <div class="topbar-appearance-wrap">
             <button
               :class="['icon-button', state.appearanceOpen && 'active']"
               type="button"
-              title="外观与毛玻璃模糊设置"
-              aria-label="外观与毛玻璃模糊设置"
+              title="外观"
+              aria-label="外观"
               :aria-expanded="state.appearanceOpen"
               @click="state.appearanceOpen = !state.appearanceOpen; state.tasksOpen = false"
             >
-              <AppIcon name="sparkles" :size="18" />
+              <AppIcon name="settings" :size="18" />
             </button>
-            <div v-if="state.appearanceOpen" class="topbar-popover appearance-popover" role="dialog" aria-label="外观与毛玻璃设置">
+            <div v-if="state.appearanceOpen" class="topbar-popover appearance-popover" role="dialog" aria-label="外观">
               <div class="topbar-popover-head">
-                <strong>外观与毛玻璃质感</strong>
+                <strong>外观</strong>
                 <UiBadge tone="accent">{{ theme.state.value === 'dark' ? '深色' : '浅色' }}</UiBadge>
               </div>
               <div class="theme-switch-pills">
                 <button
                   type="button"
                   :class="['group-tab', theme.state.value === 'light' && 'active']"
+                  :aria-pressed="theme.state.value === 'light'"
                   @click="theme.setTheme('light')"
                 >
                   <AppIcon name="sun" :size="14" />
-                  浅色玻璃
+                  浅色
                 </button>
                 <button
                   type="button"
                   :class="['group-tab', theme.state.value === 'dark' && 'active']"
+                  :aria-pressed="theme.state.value === 'dark'"
                   @click="theme.setTheme('dark')"
                 >
                   <AppIcon name="moon" :size="14" />
-                  深色玻璃
+                  深色
                 </button>
               </div>
               <label class="blur-control">
                 <div class="topbar-popover-row">
-                  <strong>背景模糊度 (Blur)</strong>
+                  <strong>毛玻璃模糊度</strong>
                   <UiBadge>{{ theme.state.blur }} px</UiBadge>
                 </div>
                 <input
@@ -781,23 +660,14 @@ function copyChangedToken() {
                   @input="event => theme.setBlur(Number((event.target as HTMLInputElement).value))"
                 >
                 <div class="blur-scale muted">
-                  <span>0px 通透</span>
-                  <span>14px 默认</span>
-                  <span>32px 磨砂</span>
+                  <span>关闭</span>
+                  <span></span>
+                  <span>最强</span>
                 </div>
               </label>
             </div>
           </div>
-          <button
-            class="icon-button topbar-about"
-            type="button"
-            title="关于项目"
-            aria-label="关于项目"
-            @click="navigate('about')"
-          >
-            <AppIcon name="info" :size="18" />
-          </button>
-          <span class="avatar" title="管理员" aria-label="管理员">管</span>
+
         </div>
       </header>
 
@@ -805,7 +675,7 @@ function copyChangedToken() {
         <div class="page-heading">
           <div>
             <h1 id="page-title" tabindex="-1">{{ state.route.title }}</h1>
-            <p class="muted">{{ state.route.description }}</p>
+            <p v-if="state.route.id !== 'overview'" class="muted">{{ state.route.description }}</p>
           </div>
           <button type="button" :disabled="state.loading || !page" @click="ctx.refreshPage()">
             <AppIcon name="refresh" :size="16" />
@@ -842,6 +712,23 @@ function copyChangedToken() {
         </footer>
       </main>
     </div>
+
+    <nav class="glass-dock" aria-label="手机快捷导航" :inert="state.searchOpen">
+      <a
+        v-for="(route, index) in dockRoutes"
+        :key="route.id"
+        :href="`#/${route.id}`"
+        :aria-current="state.route.id === route.id ? 'page' : undefined"
+        @click.prevent="navigate(route.id)"
+      >
+        <AppIcon :name="route.icon" :size="19" />
+        {{ dockLabels[dockIds[index]!] }}
+      </a>
+      <button id="dock-more" type="button" aria-haspopup="dialog" :aria-expanded="state.searchOpen" @click="openSearch">
+        <AppIcon name="menu" :size="19" />
+        全部功能
+      </button>
+    </nav>
 
     <UiModal
       v-if="ctx.state.publicListener && ctx.state.mustChangeToken"
@@ -913,8 +800,8 @@ function copyChangedToken() {
 
     <UiModal
       v-if="state.searchOpen && !ctx.state.wsModalOpen && !(ctx.state.publicListener && ctx.state.mustChangeToken)"
-      title="快速跳转功能"
-      subtitle="输入页面名称、功能说明或标识，使用 ↑↓ 选择、Enter 打开"
+      title="全部功能"
+      subtitle="搜索或选择页面 · Ctrl K"
       size="sm"
       @close="closeSearch"
     >
@@ -932,27 +819,32 @@ function copyChangedToken() {
         <kbd aria-hidden="true">Esc</kbd>
       </label>
       <div v-if="searchResults.length" class="quick-search-list" role="listbox" aria-label="功能页面列表">
-        <button
-          v-for="({ route, groupLabel }, index) in searchResults"
-          :key="route.id"
-          type="button"
-          role="option"
-          :aria-selected="index === state.searchIndex"
-          :class="['quick-search-item', index === state.searchIndex && 'active', state.route.id === route.id && 'current']"
-          @mouseenter="state.searchIndex = index"
-          @click="selectSearchResult(route.id)"
-        >
-          <span class="quick-search-icon">
-            <AppIcon :name="route.icon" :size="17" />
-          </span>
-          <span class="quick-search-copy">
-            <strong>{{ route.title }}</strong>
-            <small>{{ route.description }}</small>
-          </span>
-          <UiBadge>{{ groupLabel }}</UiBadge>
-        </button>
+        <template v-for="({ route, groupLabel }, index) in searchResults" :key="route.id">
+          <div v-if="index === 0 || route.group !== searchResults[index - 1]?.route.group"
+               class="search-group-label" aria-hidden="true">{{ groupLabel }}</div>
+          <button
+            type="button"
+            role="option"
+            :id="`quick-result-${index}`"
+            :aria-selected="index === state.searchIndex"
+            :class="['quick-search-item', index === state.searchIndex && 'active', state.route.id === route.id && 'current']"
+            @mouseenter="state.searchIndex = index"
+            @click="selectSearchResult(route.id)"
+          >
+            <span class="quick-search-icon">
+              <AppIcon :name="route.icon" :size="17" />
+            </span>
+            <span class="quick-search-copy">
+              <strong>{{ route.title }}</strong>
+              <small>{{ route.description }}</small>
+            </span>
+          </button>
+        </template>
       </div>
       <p v-else class="quick-search-empty muted" role="status">没有匹配的功能页面</p>
+      <template #footer>
+        <button type="button" @click="logout">退出连接</button>
+      </template>
     </UiModal>
   </div>
 </template>

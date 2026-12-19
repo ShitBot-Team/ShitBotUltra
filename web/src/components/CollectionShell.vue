@@ -101,8 +101,15 @@ function clearModalError() {
   if (local.modal) local.modal.error = '';
 }
 
+function requestRemoveFromEditor() {
+  const dialog = local.modal;
+  if (!dialog || dialog.mode !== 'edit' || dialog.busy) return;
+  if (!confirm(`移除此${props.singular}？尚未保存的表单内容会丢弃。`)) return;
+  local.modal = null;
+  void removeRow(dialog.index);
+}
+
 async function removeRow(index: number) {
-  if (!confirm(`移除此${props.singular}？`)) return;
   await view.run(async () => {
     const prevDraft = clone(settings.state.draft);
     const prevPersisted = [...settings.state.persisted];
@@ -183,7 +190,7 @@ function handleReload() {
     <template v-else>
       <UiCard :title="title">
         <p class="muted">{{ hint }}</p>
-        <div class="panel-toolbar">
+        <div v-if="draftList.length" class="panel-toolbar">
           <UiField
             :label="`搜索${singular}`"
             v-model="local.search"
@@ -222,8 +229,9 @@ function handleReload() {
             <slot name="cells" :record="record" :index="index" />
             <td>
               <div class="actions">
-                <button type="button" @click="openEdit(index)">编辑</button>
-                <button type="button" class="danger" @click="removeRow(index)">移除</button>
+                <button type="button" @click="openEdit(index)">
+                  编辑
+                </button>
               </div>
             </td>
           </tr>
@@ -232,7 +240,7 @@ function handleReload() {
         <UiEmpty
           v-else
           :title="`还没有${singular}`"
-          :text="`点击右上角“新建${singular}”，在弹窗中填写设置。`"
+          :text="`添加第一条记录后，就能在这里搜索和编辑。`"
         >
           <template #action>
             <button type="button" class="primary" @click="openCreate">
@@ -263,6 +271,8 @@ function handleReload() {
           :clear-error="clearModalError"
         />
         <template #footer>
+          <button v-if="local.modal.mode === 'edit'" type="button" class="danger"
+                  :disabled="local.modal.busy" @click="requestRemoveFromEditor">移除</button>
           <button type="button" :disabled="local.modal.busy" @click="local.modal = null">取消</button>
           <button type="button" :disabled="local.modal.busy" @click="commitModal(false)">暂存草稿</button>
           <button type="button" class="primary" :disabled="local.modal.busy" @click="commitModal(true)">
