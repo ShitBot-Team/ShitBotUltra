@@ -33,7 +33,7 @@ Minecraft 服务端（Paper、Folia、Velocity、Bungee 等）通过 `/bridge/v1
 | Core → 游戏（Request） | `inventory.read` | 按需采集指定玩家的即时背包快照 |
 | Core → 游戏（Request） | `tps.read` | 查询服务器真实 `tps` / `mspt` / 内存与可选 `cpu_percent` 统计（代理端无法测量时 `tps` 置 `null`）；Core 亦会每 15 秒周期性采样已授权 `tps.read` 的在线节点 |
 | Core → 游戏（Request） | `permission.check` / `placeholder.resolve` | 校验玩家权限节点（`{ player, permission, node }` → `{ player, permission, allowed, source }`）与解析占位符文本（`{ player, text }` → `{ player, text, result }`） |
-| Core → 游戏（Request） | `password.reset` / `password.change` | 重置或修改玩家在登录插件（如 AuthMe 等）中的密码，可选 `require_force_change` 强制下次登录改密（返回 `accepted`、`plugin`、`force_change_applied`） |
+| Core → 游戏（Request） | `password.reset` / `password.change` | 重置或修改玩家在登录插件（如 AuthMe 等）中的密码，可选 `require_force_change` 强制下次登录改密（返回 `accepted`、`plugin`、`force_change_applied`）。Core 默认采用 `execution_mode: bridge` 直接转发给子服：未指定 `target_node_id` 时优先路由至玩家当前在线且具备对应精确能力的子服节点，其次优先非代理后端子服（避开 `velocity`/`bungee`/`waterfall`）；子服插件建议参考 EasyBot 的 AuthMe API 流程（`isRegistered` → `changePassword` → 在线且要求强制改密时 `forceLogout`），切勿向控制台或日志输出明文密码 |
 
 ---
 

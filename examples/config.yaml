@@ -109,3 +109,24 @@ rendering:
   profile_template: baizhou.profile
   inventory_template: ultra.inventory
   performance_template: baizhou.performance
+# 密码重置默认通过 Bridge 直接转发至子服登录插件（如 AuthMe API），不向控制台输出明文密码：
+# password_reset:
+#   enabled: false
+#   cooldown_seconds: 60
+#   temporary_password_length: 12
+#   allow_custom_password: true
+#   require_force_change: true
+#   delivery_mode: auto                 # auto | private_message | email | both | reply | admin
+#   execution_mode: bridge              # bridge（默认，推荐） | auto | command
+#   command_template: authme password {player} {password}
+#   target_node_id: ''                  # 留空自动选择玩家所在或支持能力的后端子服节点
+#   smtp:
+#     enabled: false
+#     host: smtp.qq.com
+#     port: 465
+#     security: ssl
+#     username: ''
+#     password: file:password_reset.smtp
+#     from_address: ''
+#     from_name: ShitBotUltra
+#     recipient_domain: qq.com

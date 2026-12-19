@@ -1498,39 +1498,150 @@ paths:
   /password-resets:
     get:
       operationId: listPasswordResets
+      parameters:
+      - in: query
+        name: network_id
+        schema:
+          type: string
+      - in: query
+        name: player_name
+        schema:
+          type: string
+      - in: query
+        name: limit
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 1000
+      - in: query
+        name: offset
+        schema:
+          type: integer
+          minimum: 0
       responses:
         '200':
-          $ref: '#/components/responses/Object'
+          description: Audited password reset/change records (passwords are never stored or returned)
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PasswordResetRecord'
         default:
           $ref: '#/components/responses/Error'
     post:
       operationId: triggerPasswordReset
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetTriggerRequest'
       responses:
         '200':
-          $ref: '#/components/responses/Object'
+          description: Password reset or change outcome
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PasswordResetOutcome'
         default:
           $ref: '#/components/responses/Error'
   /password-resets/test-smtp:
     post:
       operationId: testPasswordResetSMTP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetTestSMTPRequest'
       responses:
         '200':
-          $ref: '#/components/responses/Object'
+          description: SMTP verification succeeded
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - ok
+                properties:
+                  ok:
+                    type: boolean
         default:
           $ref: '#/components/responses/Error'
   /password-resets/emails:
     get:
       operationId: listPasswordResetEmails
+      parameters:
+      - in: query
+        name: network_id
+        schema:
+          type: string
+      - in: query
+        name: limit
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 1000
+      - in: query
+        name: offset
+        schema:
+          type: integer
+          minimum: 0
       responses:
         '200':
-          $ref: '#/components/responses/Object'
+          description: Player recovery email mappings
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PlayerRecoveryEmail'
         default:
           $ref: '#/components/responses/Error'
     put:
       operationId: setPasswordResetEmail
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - network_id
+              - player_name
+              - email
+              properties:
+                network_id:
+                  type: string
+                player_name:
+                  type: string
+                email:
+                  type: string
+                  format: email
       responses:
         '200':
-          $ref: '#/components/responses/Object'
+          description: Recovery email saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - saved
+                properties:
+                  saved:
+                    type: boolean
         default:
           $ref: '#/components/responses/Error'
 components:
@@ -3351,7 +3462,7 @@ components:
         rendering:
           $ref: '#/components/schemas/RenderingConfig'
         password_reset:
-          type: object
+          $ref: '#/components/schemas/PasswordResetConfig'
         inventory_retention_days:
           type: integer
           minimum: 1
@@ -3419,7 +3530,7 @@ components:
         rendering:
           $ref: '#/components/schemas/RenderingConfig'
         password_reset:
-          type: object
+          $ref: '#/components/schemas/PasswordResetConfig'
         config_version:
           const: 1
         webui:
@@ -3462,3 +3573,241 @@ components:
           $ref: '#/components/schemas/Configuration'
         restart_required:
           type: boolean
+    PasswordResetSMTPConfig:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+        host:
+          type: string
+        port:
+          type: integer
+          minimum: 0
+          maximum: 65535
+        security:
+          enum:
+          - ''
+          - ssl
+          - starttls
+          - none
+        username:
+          type: string
+        password:
+          type: string
+          description: Only file:NAME or env:NAME references; never plaintext secrets.
+        from_address:
+          type: string
+        from_name:
+          type: string
+        recipient_domain:
+          type: string
+        subject_template:
+          type: string
+        body_template:
+          type: string
+        allow_insecure_remote:
+          type: boolean
+    PasswordResetConfig:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+        cooldown_seconds:
+          type: integer
+          minimum: 0
+          maximum: 86400
+        temporary_password_length:
+          type: integer
+          minimum: 0
+          maximum: 32
+        allow_custom_password:
+          type: boolean
+        require_force_change:
+          type: boolean
+        delivery_mode:
+          enum:
+          - ''
+          - auto
+          - private_message
+          - email
+          - both
+          - reply
+          - admin
+        execution_mode:
+          enum:
+          - ''
+          - bridge
+          - auto
+          - command
+          description: Defaults to bridge, forwarding password operations directly to the target sub-server plugin.
+        command_template:
+          type: string
+        target_node_id:
+          type: string
+        smtp:
+          $ref: '#/components/schemas/PasswordResetSMTPConfig'
+    PasswordResetRecord:
+      type: object
+      required:
+      - id
+      - network_id
+      - node_id
+      - player_name
+      - delivery_mode
+      - status
+      - require_force_change
+      - created_at
+      - completed_at
+      properties:
+        id:
+          type: string
+        network_id:
+          type: string
+        node_id:
+          type: string
+        player_name:
+          type: string
+        actor:
+          type: object
+          properties:
+            platform:
+              type: string
+            scope:
+              type: string
+            id:
+              type: string
+        delivery_mode:
+          type: string
+        status:
+          enum:
+          - success
+          - failed
+        require_force_change:
+          type: boolean
+        error_code:
+          type: string
+        message:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+    PasswordResetTriggerRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - network_id
+      - player_name
+      properties:
+        network_id:
+          type: string
+        node_id:
+          type: string
+        player_name:
+          type: string
+        new_password:
+          type: string
+        delivery_mode:
+          type: string
+        require_force_change:
+          type: boolean
+        reason:
+          type: string
+        change_only:
+          type: boolean
+    PasswordResetOutcome:
+      type: object
+      required:
+      - record_id
+      - network_id
+      - node_id
+      - player_name
+      - execution_mode
+      - delivery_mode
+      - delivered_via
+      - require_force_change
+      properties:
+        record_id:
+          type: string
+        network_id:
+          type: string
+        node_id:
+          type: string
+        player_name:
+          type: string
+        execution_mode:
+          enum:
+          - bridge
+          - command
+        delivery_mode:
+          type: string
+        delivered_via:
+          type: array
+          items:
+            type: string
+        warnings:
+          type: array
+          items:
+            type: string
+        require_force_change:
+          type: boolean
+        force_change_applied:
+          type: boolean
+        plugin:
+          type: string
+        generated_password:
+          type: string
+    PasswordResetTestSMTPRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - host
+      - port
+      properties:
+        host:
+          type: string
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        security:
+          type: string
+        username:
+          type: string
+        password:
+          type: string
+        password_ref:
+          type: string
+          nullable: true
+        from_address:
+          type: string
+        from_name:
+          type: string
+        recipient_domain:
+          type: string
+        allow_insecure_remote:
+          type: boolean
+        test_recipient:
+          type: string
+    PlayerRecoveryEmail:
+      type: object
+      required:
+      - network_id
+      - player_name
+      - email
+      - updated_at
+      properties:
+        network_id:
+          type: string
+        player_name:
+          type: string
+        email:
+          type: string
+          format: email
+        updated_at:
+          type: string
+          format: date-time
