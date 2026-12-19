@@ -308,8 +308,7 @@ func (r *Runtime) Status() Status {
 		for _, node := range engine.Hub.Status() {
 			status.Nodes = append(status.Nodes, NodeStatus{ID: node.ID, NetworkID: node.NetworkID, ServerID: node.ServerID, Connected: node.Connected, BootID: node.BootID, Platform: node.Platform, Capabilities: node.Capabilities, AllowedActions: node.AllowedActions, Since: node.Since, Telemetry: node.Telemetry})
 		}
-		if engine.Telemetry != nil {
-			hm := engine.Telemetry.Sample()
+		if hm := engine.LatestHostMetrics(); hm != nil {
 			status.HostMetrics = &HostMetrics{
 				MeasuredAt:     hm.MeasuredAt,
 				UptimeSeconds:  hm.UptimeSeconds,

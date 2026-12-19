@@ -373,7 +373,7 @@ paths:
           pattern: ^[0-9]+$
       responses:
         '101':
-          description: Upgraded WebSocket event stream emitting connected, pong, and live event frames
+          description: Upgraded WebSocket event stream emitting connected, pong, live event frames, and ephemeral id=0 telemetry frames every 2 seconds containing host_metrics, nodes, and adapters (never persisted in the events backlog)
         default:
           $ref: '#/components/responses/Error'
   /config:

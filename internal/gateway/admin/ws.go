@@ -105,6 +105,14 @@ func (h *Handler) validateAndConsumeWSTicket(ticket string, isLocal bool) bool {
 	return adminTok != "" && subtle.ConstantTimeCompare([]byte(entry.token), []byte(adminTok)) == 1
 }
 
+func (h *Handler) buildTelemetryPayload() map[string]any {
+	return map[string]any{
+		"host_metrics": h.engine.LatestHostMetrics(),
+		"nodes":        h.engine.Hub.Status(),
+		"adapters":     h.engine.AdapterStatus(),
+	}
+}
+
 func (h *Handler) streamWebSocket(w http.ResponseWriter, r *http.Request) {
 	if !config.ValidSBUClient(extractAdminSBUClient(r)) {
 		writeError(w, fault.New("INVALID_REQUEST", "请求缺少合法的 sbu 标识校验字段"))
@@ -171,6 +179,15 @@ func (h *Handler) streamWebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if err := sendFrame(map[string]any{
+		"id":   0,
+		"type": "telemetry",
+		"time": time.Now().UTC(),
+		"data": h.buildTelemetryPayload(),
+	}); err != nil {
+		return
+	}
+
 	go func() {
 		defer stopConn()
 		for {
@@ -193,6 +210,8 @@ func (h *Handler) streamWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
+	telemetryTicker := time.NewTicker(2 * time.Second)
+	defer telemetryTicker.Stop()
 
 	sendEvent := func(event events.Event) error {
 		return sendFrame(event)
@@ -207,6 +226,15 @@ func (h *Handler) streamWebSocket(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if err := sendEvent(event); err != nil {
+				return
+			}
+		case <-telemetryTicker.C:
+			if err := sendFrame(map[string]any{
+				"id":   0,
+				"type": "telemetry",
+				"time": time.Now().UTC(),
+				"data": h.buildTelemetryPayload(),
+			}); err != nil {
 				return
 			}
 		case <-ticker.C:

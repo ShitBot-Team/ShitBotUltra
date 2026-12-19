@@ -3,6 +3,7 @@
 package telemetry
 
 import (
+	"math"
 	"time"
 	"unsafe"
 
@@ -27,12 +28,29 @@ var (
 	procPSAPIMemoryInfo  = windows.NewLazySystemDLL("psapi.dll").NewProc("GetProcessMemoryInfo")
 )
 
+func filetimeDuration(ft windows.Filetime) (time.Duration, bool) {
+	ticks := uint64(ft.HighDateTime)<<32 | uint64(ft.LowDateTime)
+	const maxTicks = uint64(math.MaxInt64) / 100
+	if ticks > maxTicks {
+		return 0, false
+	}
+	return time.Duration(ticks * 100), true
+}
+
 func processCPUTime() (time.Duration, bool) {
 	var created, exited, kernel, user windows.Filetime
 	if err := windows.GetProcessTimes(windows.CurrentProcess(), &created, &exited, &kernel, &user); err != nil {
 		return 0, false
 	}
-	return time.Duration(kernel.Nanoseconds() + user.Nanoseconds()), true
+	k, ok := filetimeDuration(kernel)
+	if !ok {
+		return 0, false
+	}
+	u, ok := filetimeDuration(user)
+	if !ok || u > math.MaxInt64-k {
+		return 0, false
+	}
+	return k + u, true
 }
 
 func processRSSBytes() (uint64, bool) {

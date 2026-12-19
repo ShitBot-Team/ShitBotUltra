@@ -54,10 +54,7 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		total.Unlisted += network.Counts.Unlisted
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
-	var hostMetrics any
-	if h.engine.Telemetry != nil {
-		hostMetrics = h.engine.Telemetry.Sample()
-	}
+	hostMetrics := h.engine.LatestHostMetrics()
 	respond(w, http.StatusOK, map[string]any{
 		"generated_at": time.Now().UTC(), "counts": total, "networks": items,
 		"host_metrics": hostMetrics,

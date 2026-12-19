@@ -79,25 +79,116 @@ func TestAdminWebSocketStream(t *testing.T) {
 	if err := conn.Write(ctx, websocket.MessageText, []byte(`{"type":"ping"}`)); err != nil {
 		t.Fatalf("write ping frame failed: %v", err)
 	}
-	_, rawPong, err := conn.Read(ctx)
-	if err != nil {
-		t.Fatalf("read pong frame failed: %v", err)
+	readNonTelemetry := func() []byte {
+		t.Helper()
+		for {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				t.Fatalf("read ws frame failed: %v", err)
+			}
+			var probe struct {
+				Type string `json:"type"`
+			}
+			if err := json.Unmarshal(raw, &probe); err != nil {
+				t.Fatalf("decode ws frame failed: %v (%s)", err, string(raw))
+			}
+			if probe.Type == "telemetry" {
+				continue
+			}
+			return raw
+		}
 	}
+	rawPong := readNonTelemetry()
 	if err := json.Unmarshal(rawPong, &hello); err != nil || hello.Type != "pong" {
 		t.Fatalf("expected pong frame, got %s (err=%v)", string(rawPong), err)
 	}
 
 	env.engine.Events.Publish("webui.changed", map[string]bool{"enabled": true})
-	_, rawEvt, err := conn.Read(ctx)
-	if err != nil {
-		t.Fatalf("read live event frame failed: %v", err)
-	}
+	rawEvt := readNonTelemetry()
 	var evt struct {
 		ID   uint64 `json:"id"`
 		Type string `json:"type"`
 	}
 	if err := json.Unmarshal(rawEvt, &evt); err != nil || evt.ID == 0 || evt.Type != "webui.changed" {
 		t.Fatalf("expected webui.changed event frame, got %s (err=%v)", string(rawEvt), err)
+	}
+}
+
+func TestAdminWebSocketTelemetryStream(t *testing.T) {
+	env := newAdminTestEnv(t, nil)
+	if err := env.engine.Start(); err != nil {
+		t.Fatalf("engine.Start: %v", err)
+	}
+	defer env.engine.Close()
+
+	// Wait briefly for the warm-up sample so CPU percent is populated.
+	time.Sleep(350 * time.Millisecond)
+
+	srv := httptest.NewUnstartedServer(nil)
+	srv.Config.Handler = New(env.engine, func() any {
+		return map[string]any{"component": "shitbotteam.ultra.core"}
+	}, srv.Listener.Addr().String())
+	srv.Start()
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/ws?sbu=sbu-webui"
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("ws dial failed: %v", err)
+	}
+	defer conn.CloseNow()
+
+	type telemetryFrame struct {
+		ID   uint64 `json:"id"`
+		Type string `json:"type"`
+		Data struct {
+			HostMetrics *struct {
+				MeasuredAt time.Time `json:"measured_at"`
+				CPUPercent *float64  `json:"cpu_percent"`
+				Goroutines int       `json:"goroutines"`
+			} `json:"host_metrics"`
+			Nodes    []any `json:"nodes"`
+			Adapters []any `json:"adapters"`
+		} `json:"data"`
+	}
+
+	readTelemetry := func() telemetryFrame {
+		t.Helper()
+		for {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				t.Fatalf("read telemetry frame failed: %v", err)
+			}
+			var frame telemetryFrame
+			if err := json.Unmarshal(raw, &frame); err != nil {
+				t.Fatalf("decode frame failed: %v (%s)", err, string(raw))
+			}
+			if frame.Type == "telemetry" {
+				return frame
+			}
+		}
+	}
+
+	first := readTelemetry()
+	if first.ID != 0 || first.Data.HostMetrics == nil || first.Data.Nodes == nil || first.Data.Adapters == nil {
+		t.Fatalf("unexpected initial telemetry frame: %+v", first)
+	}
+	if first.Data.HostMetrics.Goroutines < 1 {
+		t.Fatalf("expected positive goroutines count in initial telemetry: %+v", first.Data.HostMetrics)
+	}
+
+	second := readTelemetry()
+	if second.ID != 0 || second.Data.HostMetrics == nil {
+		t.Fatalf("unexpected second telemetry frame: %+v", second)
+	}
+	if !second.Data.HostMetrics.MeasuredAt.After(first.Data.HostMetrics.MeasuredAt) {
+		t.Fatalf("expected second telemetry measured_at (%s) after first (%s)", second.Data.HostMetrics.MeasuredAt, first.Data.HostMetrics.MeasuredAt)
+	}
+	if second.Data.HostMetrics.CPUPercent == nil {
+		t.Fatalf("expected non-nil cpu_percent in second telemetry frame: %+v", second.Data.HostMetrics)
 	}
 }
 

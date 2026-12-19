@@ -54,9 +54,11 @@ type Engine struct {
 	PasswordReset *passwordreset.Service
 	Tasks         *task.Service
 	Events      *events.Bus
-	Hub         *minecraft.Hub
-	Telemetry   *telemetry.Sampler
-	Adapters        map[string]adapter.Adapter
+	Hub               *minecraft.Hub
+	Telemetry         *telemetry.Sampler
+	telemetrySampleMu sync.Mutex
+	latestHostMetrics atomic.Pointer[telemetry.HostMetrics]
+	Adapters          map[string]adapter.Adapter
 	AdminToken      string
 	desktopToken    string
 	Dir             string
@@ -342,6 +344,30 @@ func (e *Engine) Start() error {
 		e.startManagedAdapterLocked(id, ma)
 	}
 	e.adaptersMu.Unlock()
+	if e.Telemetry != nil {
+		e.wg.Add(1)
+		go func() {
+			defer e.wg.Done()
+			timer := time.NewTimer(250 * time.Millisecond)
+			select {
+			case <-e.ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+				e.sampleAndStoreHostMetrics()
+			}
+			ticker := time.NewTicker(2 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-e.ctx.Done():
+					return
+				case <-ticker.C:
+					e.sampleAndStoreHostMetrics()
+				}
+			}
+		}()
+	}
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
@@ -390,6 +416,52 @@ func (e *Engine) Close() {
 		e.Events.Close()
 	})
 }
+func cloneHostMetrics(src *telemetry.HostMetrics) *telemetry.HostMetrics {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	if cp.CPUPercent != nil {
+		v := *cp.CPUPercent
+		cp.CPUPercent = &v
+	}
+	return &cp
+}
+
+func (e *Engine) sampleAndStoreHostMetrics() *telemetry.HostMetrics {
+	e.telemetrySampleMu.Lock()
+	defer e.telemetrySampleMu.Unlock()
+	if e.Telemetry == nil {
+		return nil
+	}
+	m := e.Telemetry.Sample()
+	if m.CPUPercent == nil {
+		if prev := e.latestHostMetrics.Load(); prev != nil && prev.CPUPercent != nil {
+			v := *prev.CPUPercent
+			m.CPUPercent = &v
+		}
+	}
+	e.latestHostMetrics.Store(&m)
+	return cloneHostMetrics(&m)
+}
+
+func (e *Engine) LatestHostMetrics() *telemetry.HostMetrics {
+	if e.Telemetry == nil {
+		return nil
+	}
+	if cached := e.latestHostMetrics.Load(); cached != nil {
+		return cloneHostMetrics(cached)
+	}
+	e.telemetrySampleMu.Lock()
+	defer e.telemetrySampleMu.Unlock()
+	if cached := e.latestHostMetrics.Load(); cached != nil {
+		return cloneHostMetrics(cached)
+	}
+	m := e.Telemetry.Sample()
+	e.latestHostMetrics.Store(&m)
+	return cloneHostMetrics(&m)
+}
+
 func (e *Engine) AdapterStatus() []adapter.Status {
 	e.adaptersMu.RLock()
 	result := make([]adapter.Status, 0, len(e.managedAdapters))
