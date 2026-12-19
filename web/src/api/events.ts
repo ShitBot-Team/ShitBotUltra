@@ -1,5 +1,5 @@
 import { ApiError, hasToken, request, sessionGeneration } from './client';
-import type { AppEvent, WsConnectionPhase, WsConnectionState } from '@/types/api';
+import type { AppEvent, TelemetryPayload, WsConnectionPhase, WsConnectionState } from '@/types/api';
 
 export interface StreamHandle {
   stop: () => void;
@@ -45,7 +45,8 @@ function statusLabelFor(phase: WsConnectionPhase, nextRetrySeconds: number): str
 
 export function stream(
   onEvent: (event: AppEvent) => void,
-  onStatus: (label: string, ws: WsConnectionState) => void
+  onStatus: (label: string, ws: WsConnectionState) => void,
+  onTelemetry?: (payload: TelemetryPayload) => void
 ): StreamHandle {
   const epoch = sessionGeneration();
   let stopped = false;
@@ -205,6 +206,11 @@ export function stream(
         }
 
         if (frame.type === 'pong') {
+          return;
+        }
+
+        if (frame.type === 'telemetry') {
+          onTelemetry?.((frame.data || {}) as TelemetryPayload);
           return;
         }
 

@@ -52,6 +52,12 @@ export interface ConnectionsState {
   adapters: AdapterConnection[];
 }
 
+export interface TelemetryPayload {
+  host_metrics?: HostMetrics;
+  nodes?: NodeConnection[];
+  adapters?: AdapterConnection[];
+}
+
 export interface NetworksResponse {
   items: NetworkSummary[];
 }

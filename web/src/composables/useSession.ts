@@ -6,10 +6,12 @@ import type {
   AppContext,
   BrowserState,
   ConnectionsState,
+  HostMetrics,
   PageHooks,
   RenderingRuntimeState,
   SessionState,
   SettingsDocument,
+  TelemetryPayload,
   UpdateState,
   WebUIState,
   WsConnectionState,
@@ -72,6 +74,14 @@ function initial(autoConnecting = false): SessionState {
     configurationError: '',
     previewData: null,
   };
+}
+
+function mergeHostMetrics(prev?: HostMetrics, next?: HostMetrics): HostMetrics | undefined {
+  if (!next) return prev;
+  if (next.cpu_percent == null && prev?.cpu_percent != null) {
+    return { ...next, cpu_percent: prev.cpu_percent };
+  }
+  return next;
 }
 
 export function createSession(): AppContext {
@@ -139,7 +149,10 @@ export function createSession(): AppContext {
     if (epoch !== sessionGeneration() || version !== refreshVersion) return;
 
     Object.assign(state, {
-      status,
+      status: {
+        ...status,
+        host_metrics: mergeHostMetrics(state.status.host_metrics, status.host_metrics),
+      },
       mustChangeToken: !!status.default_admin_token,
       publicListener: !!status.public_listener,
       connections,
@@ -170,7 +183,10 @@ export function createSession(): AppContext {
       ]);
       if (epoch !== sessionGeneration() || version !== runtimeRefreshVersion) return;
       Object.assign(state, {
-        status,
+        status: {
+          ...status,
+          host_metrics: mergeHostMetrics(state.status.host_metrics, status.host_metrics),
+        },
         mustChangeToken: !!status.default_admin_token,
         publicListener: !!status.public_listener,
         connections,
@@ -269,6 +285,28 @@ export function createSession(): AppContext {
         }
         if (wsState.phase === 'unauthorized') {
           logout();
+        }
+      },
+      (payload: TelemetryPayload) => {
+        if (epoch !== sessionGeneration()) return;
+        if (payload.host_metrics) {
+          state.status = {
+            ...state.status,
+            host_metrics: mergeHostMetrics(state.status.host_metrics, payload.host_metrics),
+          };
+        }
+        if (Array.isArray(payload.nodes) || Array.isArray(payload.adapters)) {
+          const nextNodes = Array.isArray(payload.nodes) ? payload.nodes : state.connections.nodes;
+          const nextAdapters = Array.isArray(payload.adapters) ? payload.adapters : state.connections.adapters;
+          if (
+            JSON.stringify(nextNodes) !== JSON.stringify(state.connections.nodes) ||
+            JSON.stringify(nextAdapters) !== JSON.stringify(state.connections.adapters)
+          ) {
+            state.connections = {
+              nodes: nextNodes,
+              adapters: nextAdapters,
+            };
+          }
         }
       }
     );

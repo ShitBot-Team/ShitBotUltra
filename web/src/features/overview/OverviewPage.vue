@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import AppIcon, { type IconName } from '@/components/AppIcon.vue';
 import PageShell from '@/components/PageShell.vue';
 import UiBadge from '@/components/UiBadge.vue';
@@ -10,8 +10,15 @@ import UiStatusBadge from '@/components/UiStatusBadge.vue';
 import UiTable from '@/components/UiTable.vue';
 import { coreAPI } from '@/api/core';
 import { usePage } from '@/composables/usePage';
-import { date, duration } from '@/utils/format';
-import type { AppContext, AppEvent, Dashboard, NodeConnection } from '@/types/api';
+import { clone, date, duration } from '@/utils/format';
+import type {
+  AdapterConnection,
+  AppContext,
+  AppEvent,
+  Dashboard,
+  HostMetrics,
+  NodeConnection,
+} from '@/types/api';
 
 const props = defineProps<{
   context: AppContext;
@@ -132,41 +139,116 @@ const eventNames: Record<string, string> = {
 };
 
 const summary = ref<Dashboard | null>(null);
-let pollTimer: ReturnType<typeof setInterval> | undefined;
+const pausedSnapshot = ref<{
+  hostMetrics?: HostMetrics;
+  nodes: NodeConnection[];
+  adapters: AdapterConnection[];
+} | null>(null);
+
+const dashboardRefreshEvents = new Set([
+  'players.changed',
+  'bindings.changed',
+  'blacklist.changed',
+  'config.saved',
+  'reset',
+]);
+let dashboardTimer: ReturnType<typeof setTimeout> | undefined;
 
 const view = usePage(props.context, {
   load: async () => {
     const [dashboard] = await Promise.all([api.dashboard(), props.context.refresh()]);
     summary.value = dashboard;
+    if (!prefs.autoRefresh) {
+      capturePausedSnapshot();
+    }
   },
   dispose: () => {
-    if (pollTimer !== undefined) clearInterval(pollTimer);
+    if (dashboardTimer !== undefined) {
+      clearTimeout(dashboardTimer);
+      dashboardTimer = undefined;
+    }
   },
 });
 
 const api = coreAPI(view.signal);
 
-onMounted(() => {
-  pollTimer = setInterval(() => {
+const data = computed(() => summary.value);
+const live = computed(() => props.context.state);
+const liveHostMetrics = computed(() => live.value.status.host_metrics || data.value?.host_metrics);
+const liveNodes = computed<NodeConnection[]>(() =>
+  live.value.ws.everConnected
+    ? live.value.connections.nodes
+    : (data.value?.node_statuses || live.value.connections.nodes || [])
+);
+const liveAdapters = computed<AdapterConnection[]>(() => live.value.connections.adapters || []);
+
+function capturePausedSnapshot() {
+  pausedSnapshot.value = {
+    hostMetrics: liveHostMetrics.value ? clone(liveHostMetrics.value) : undefined,
+    nodes: clone(liveNodes.value),
+    adapters: clone(liveAdapters.value),
+  };
+}
+
+function scheduleDashboardRefresh() {
+  if (dashboardTimer !== undefined) clearTimeout(dashboardTimer);
+  dashboardTimer = setTimeout(() => {
+    dashboardTimer = undefined;
     if (!prefs.autoRefresh || view.task.busy || document.hidden) return;
     api
       .dashboard()
       .then(d => {
+        if (!prefs.autoRefresh) return;
         summary.value = d;
       })
       .catch(() => {
-        /* periodic silent poll leaves current snapshot intact on transient errors */
+        /* leave current snapshot intact on transient read error */
       });
-  }, 15000);
-});
+  }, 300);
+}
 
-const data = computed(() => summary.value);
-const live = computed(() => props.context.state);
-const hostMetrics = computed(() => data.value?.host_metrics || live.value.status.host_metrics);
-const nodes = computed<NodeConnection[]>(() => data.value?.node_statuses || live.value.connections.nodes || []);
+watch(
+  () => prefs.autoRefresh,
+  (enabled, prev) => {
+    if (!enabled) {
+      capturePausedSnapshot();
+    } else {
+      pausedSnapshot.value = null;
+      if (prev !== undefined) {
+        scheduleDashboardRefresh();
+      }
+    }
+  },
+  { immediate: true }
+);
+
+watch(
+  () => props.context.state.events[0],
+  event => {
+    if (!event || !prefs.autoRefresh) return;
+    if (dashboardRefreshEvents.has(event.type)) {
+      scheduleDashboardRefresh();
+    }
+  }
+);
+
+const hostMetrics = computed(() =>
+  prefs.autoRefresh
+    ? liveHostMetrics.value
+    : (pausedSnapshot.value ? pausedSnapshot.value.hostMetrics : liveHostMetrics.value)
+);
+const nodes = computed<NodeConnection[]>(() =>
+  prefs.autoRefresh
+    ? liveNodes.value
+    : (pausedSnapshot.value ? pausedSnapshot.value.nodes : liveNodes.value)
+);
 const visibleNodes = computed(() => nodes.value.filter(n => !prefs.hiddenNodes.includes(n.id)));
 const hiddenCount = computed(() => nodes.value.filter(n => prefs.hiddenNodes.includes(n.id)).length);
-const adapters = computed(() => live.value.connections.adapters || []);
+const adapters = computed(() =>
+  prefs.autoRefresh
+    ? liveAdapters.value
+    : (pausedSnapshot.value ? pausedSnapshot.value.adapters : liveAdapters.value)
+);
 const connectedNodes = computed(() => nodes.value.filter(node => node.connected).length);
 const connectedAdapters = computed(
   () => adapters.value.filter(adapter => adapter.state === 'connected').length
@@ -321,7 +403,7 @@ function navigate(id: string) {
           恢复已隐藏的 {{ hiddenCount }} 台服务器
         </button>
         <UiBadge :tone="prefs.autoRefresh ? 'success' : ''">
-          {{ prefs.autoRefresh ? '每 15 秒自动刷新' : '仅手动刷新' }}
+          {{ prefs.autoRefresh ? 'WS 实时推送 (2s)' : '已暂停实时显示' }}
         </UiBadge>
       </div>
     </div>
@@ -358,7 +440,7 @@ function navigate(id: string) {
       <div v-if="hostMetrics" class="telemetry-stats">
         <div class="telemetry-stat">
           <span>CPU 占用</span>
-          <strong>{{ hostMetrics.cpu_percent !== undefined ? `${hostMetrics.cpu_percent.toFixed(1)}%` : '采样中…' }}</strong>
+          <strong>{{ hostMetrics.cpu_percent != null ? `${hostMetrics.cpu_percent.toFixed(1)}%` : '采样中…' }}</strong>
         </div>
         <div class="telemetry-stat">
           <span>进程驻留内存 (RSS)</span>
@@ -765,7 +847,7 @@ function navigate(id: string) {
           <UiCheckbox label="常用操作" :model-value="prefs.showShortcuts" @update:model-value="v => setPrefFlag('showShortcuts', v)" />
           <UiCheckbox label="最近动态" :model-value="prefs.showEvents" @update:model-value="v => setPrefFlag('showEvents', v)" />
           <UiCheckbox label="新手指引" :model-value="prefs.showSetup" @update:model-value="v => setPrefFlag('showSetup', v)" />
-          <UiCheckbox label="每 15 秒自动刷新" :model-value="prefs.autoRefresh" @update:model-value="v => setPrefFlag('autoRefresh', v)" />
+          <UiCheckbox label="通过 WebSocket 实时更新指标与状态（每 2 秒）" :model-value="prefs.autoRefresh" @update:model-value="v => setPrefFlag('autoRefresh', v)" />
         </div>
       </div>
 
