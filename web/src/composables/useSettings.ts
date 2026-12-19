@@ -18,7 +18,7 @@ export function useSettings<K extends SectionKey>(
   } = {}
 ) {
   const api = configurationAPI(view.signal);
-  const collection = ['nodes', 'connections', 'routes', 'commands', 'tasks'].includes(section);
+  const collection = ['nodes', 'connections', 'routes', 'commands', 'tasks', 'server_groups'].includes(section);
   let saving = false;
   let sawEventDuringSave = false;
   let ignoreNextOwnEvent = false;

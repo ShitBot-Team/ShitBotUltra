@@ -108,7 +108,9 @@ const settings = useSettings(props.context, view, 'server_groups', {
   onLoad: () => refreshRuntimeGroups(),
 });
 
-const draftGroups = computed(() => (settings.state.draft ?? []) as ServerGroupConfig[]);
+const draftGroups = computed(() =>
+  (Array.isArray(settings.state.draft) ? settings.state.draft : []) as ServerGroupConfig[]
+);
 
 const combinedGroupIds = computed(() => {
   const set = new Set<string>();
