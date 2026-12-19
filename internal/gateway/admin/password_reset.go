@@ -153,9 +153,11 @@ func (h *Handler) testPasswordResetSMTP(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	if secret == "" && body.PasswordRef == nil && h.engine.Config.PasswordReset.SMTP.Password != "" {
-		if val, err := config.SMTPSecret(h.engine.Dir, h.engine.Config.PasswordReset.SMTP.Password); err == nil {
-			secret = val
+	if secret == "" && body.PasswordRef == nil {
+		if passRef := h.engine.CurrentConfig().PasswordReset.SMTP.Password; passRef != "" {
+			if val, err := config.SMTPSecret(h.engine.Dir, passRef); err == nil {
+				secret = val
+			}
 		}
 	}
 	cfg := passwordreset.SMTPSettings{
@@ -227,17 +229,10 @@ func (h *Handler) setPasswordResetEmail(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) syncLivePasswordResetSettings() {
-	if h.engine.ConfigStore == nil || h.engine.PasswordReset == nil {
+	if h.engine.PasswordReset == nil {
 		return
 	}
-	doc, err := h.engine.ConfigStore.Read()
-	if err != nil {
-		return
-	}
-	cfg, err := config.Decode([]byte(doc.Text))
-	if err != nil {
-		return
-	}
+	cfg := h.engine.CurrentConfig()
 	if live, _, err := bootstrap.ResolvePasswordResetSettings(h.engine.Dir, cfg.PasswordReset); err == nil {
 		h.engine.PasswordReset.UpdateSettings(live)
 	}

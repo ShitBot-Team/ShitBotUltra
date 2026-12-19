@@ -24,9 +24,10 @@ func (e *Engine) ValidateGrant(manifest extension.Manifest, grant extension.Gran
 	if len(grant.Networks) > 256 || len(grant.Nodes) > 256 || len(grant.Routes) > 1024 || len(grant.Capabilities) > 32 {
 		return fault.New("INVALID_INPUT", "插件权限范围过大")
 	}
+	cfg := e.CurrentConfig()
 	for _, network := range grant.Networks {
 		found := false
-		for _, node := range e.Config.Nodes {
+		for _, node := range cfg.Nodes {
 			if node.NetworkID == network {
 				found = true
 				break
@@ -37,25 +38,25 @@ func (e *Engine) ValidateGrant(manifest extension.Manifest, grant extension.Gran
 		}
 	}
 	for _, id := range grant.Nodes {
-		node, ok := e.Config.Node(id)
+		node, ok := cfg.Node(id)
 		if !ok || !slices.Contains(grant.Networks, node.NetworkID) {
 			return fault.New("INVALID_INPUT", "节点权限必须包含对应网络")
 		}
 	}
 	for _, id := range grant.Routes {
-		index := slices.IndexFunc(e.Config.Routes, func(route config.Route) bool { return route.ID == id })
+		index := slices.IndexFunc(cfg.Routes, func(route config.Route) bool { return route.ID == id })
 		if index < 0 {
 			return fault.New("INVALID_INPUT", "插件权限含未知路由")
 		}
-		for _, nodeID := range e.Config.Routes[index].NodeIDs {
-			node, _ := e.Config.Node(nodeID)
+		for _, nodeID := range cfg.Routes[index].NodeIDs {
+			node, _ := cfg.Node(nodeID)
 			if !slices.Contains(grant.Networks, node.NetworkID) {
 				return fault.New("INVALID_INPUT", "路由权限必须包含对应网络")
 			}
 		}
 	}
 	for _, command := range manifest.Commands {
-		for _, configured := range e.Config.Commands {
+		for _, configured := range cfg.Commands {
 			if command.Name == configured.Name {
 				return fault.New("REVISION_CONFLICT", "插件命令与配置中的快捷命令冲突")
 			}
@@ -127,7 +128,7 @@ func (e *Engine) Call(ctx context.Context, manifest extension.Manifest, grant ex
 			return nil, err
 		}
 		mode := ""
-		for _, node := range e.Config.Nodes {
+		for _, node := range e.CurrentConfig().Nodes {
 			if node.NetworkID == record.NetworkID {
 				mode = node.IdentityMode
 				break
@@ -222,9 +223,9 @@ func (e *Engine) Call(ctx context.Context, manifest extension.Manifest, grant ex
 		if err != nil {
 			return nil, err
 		}
-		for _, route := range e.Config.Routes {
+		for _, route := range e.CurrentConfig().Routes {
 			if route.ID == request.RouteID {
-				connection := e.Adapters[route.ConnectionID]
+				connection := e.Adapter(route.ConnectionID)
 				if connection == nil {
 					return nil, fault.New("NODE_OFFLINE", "机器人连接不可用")
 				}

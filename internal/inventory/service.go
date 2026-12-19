@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	bridge "github.com/ShitBot-Team/ShitBotUltra/api/bridge/v1"
@@ -18,11 +19,21 @@ import (
 
 type Service struct {
 	db        storage.Database
-	retention time.Duration
+	retention atomic.Int64
 }
 
 func New(db storage.Database, days int) *Service {
-	return &Service{db: db, retention: time.Duration(days) * 24 * time.Hour}
+	s := &Service{db: db}
+	s.SetRetentionDays(days)
+	return s
+}
+
+func (s *Service) SetRetentionDays(days int) {
+	s.retention.Store(int64(time.Duration(days) * 24 * time.Hour))
+}
+
+func (s *Service) retentionDuration() time.Duration {
+	return time.Duration(s.retention.Load())
 }
 
 func (s *Service) Save(ctx context.Context, node config.Node, snapshot bridge.InventorySnapshot) error {
@@ -37,7 +48,7 @@ func (s *Service) Save(ctx context.Context, node config.Node, snapshot bridge.In
 		return fault.New("INVALID_INPUT", "背包数据必须为 JSON 对象")
 	}
 	now := time.Now()
-	if snapshot.CapturedAt.After(now.Add(30*time.Second)) || snapshot.CapturedAt.Before(now.Add(-s.retention)) {
+	if snapshot.CapturedAt.After(now.Add(30*time.Second)) || snapshot.CapturedAt.Before(now.Add(-s.retentionDuration())) {
 		return fault.New("INVALID_INPUT", "背包快照已过期或来自未来")
 	}
 	upsertInv := `INSERT INTO inventory_snapshots(network_id,server_id,player_name,player_uuid,identity_mode,captured_at,format_version,payload) VALUES(?,?,?,?,?,?,?,?)
@@ -66,7 +77,7 @@ func (s *Service) Get(ctx context.Context, network, server, name string, owner *
 				return fault.New("FORBIDDEN", "背包只允许绑定账号查看")
 			}
 		}
-		err := tx.QueryRowContext(ctx, "SELECT player_name,player_uuid,identity_mode,captured_at,format_version,payload FROM inventory_snapshots WHERE network_id=? AND server_id=? AND player_name=? AND captured_at>=?", network, server, name, time.Now().Add(-s.retention).UnixMilli()).Scan(&snapshot.Player.Name, &snapshot.Player.UUID, &snapshot.Player.IdentityMode, &at, &snapshot.FormatVersion, &payload)
+		err := tx.QueryRowContext(ctx, "SELECT player_name,player_uuid,identity_mode,captured_at,format_version,payload FROM inventory_snapshots WHERE network_id=? AND server_id=? AND player_name=? AND captured_at>=?", network, server, name, time.Now().Add(-s.retentionDuration()).UnixMilli()).Scan(&snapshot.Player.Name, &snapshot.Player.UUID, &snapshot.Player.IdentityMode, &at, &snapshot.FormatVersion, &payload)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fault.New("NOT_FOUND", "没有可用的背包快照")
 		}

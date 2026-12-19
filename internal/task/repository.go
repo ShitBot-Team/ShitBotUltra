@@ -26,6 +26,7 @@ type Run struct {
 	Status      string     `json:"status"`
 	ErrorCode   string     `json:"error_code"`
 	Message     string     `json:"message"`
+	Generation  uint64     `json:"-"`
 }
 
 type repository struct{ db storage.Database }

@@ -867,7 +867,27 @@ func TestAdminConfigValidateSaveSectionsAndTokenGuard(t *testing.T) {
 		t.Fatalf("expected INVALID_INPUT on unsupported section http, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	updatedBinding := env.engine.Config.Binding
+	// Restore loopback listener so subsequent runtime-only PATCH verifies restart_required=false.
+	restoredCfg := env.engine.CurrentConfig()
+	restoredCfg.HTTP = config.Defaults().HTTP
+	restoredBytes, err := yaml.Marshal(restoredCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = doAdminJSON(t, env.handler, http.MethodPut, "/api/v1/config", activeToken, secETag, map[string]string{"text": string(restoredBytes)})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT /config restore loopback = %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &saveResp); err != nil {
+		t.Fatal(err)
+	}
+	if saveResp.RestartRequired {
+		t.Fatal("expected restart_required=false after restoring loopback listener")
+	}
+	secETag = rec.Header().Get("ETag")
+	waitForEvent(t, evCh, "config.saved")
+
+	updatedBinding := env.engine.CurrentConfig().Binding
 	updatedBinding.MaxPlayersPerIdentity = 7
 	rec = doAdminJSON(t, env.handler, http.MethodPatch, "/api/v1/config/sections", activeToken, secETag, map[string]any{
 		"binding": updatedBinding,
@@ -886,8 +906,11 @@ func TestAdminConfigValidateSaveSectionsAndTokenGuard(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &secDoc); err != nil {
 		t.Fatal(err)
 	}
-	if secDoc.Config.Binding.MaxPlayersPerIdentity != 7 || !secDoc.RestartRequired {
+	if secDoc.Config.Binding.MaxPlayersPerIdentity != 7 || secDoc.RestartRequired {
 		t.Fatalf("unexpected sections PATCH response: %+v", secDoc)
+	}
+	if env.engine.CurrentConfig().Binding.MaxPlayersPerIdentity != 7 {
+		t.Fatalf("expected live CurrentConfig binding limit 7, got %d", env.engine.CurrentConfig().Binding.MaxPlayersPerIdentity)
 	}
 	waitForEvent(t, evCh, "config.saved")
 }

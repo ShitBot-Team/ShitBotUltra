@@ -135,7 +135,7 @@ paths:
   /tasks:
     get:
       operationId: listActiveTasks
-      description: Immutable running configuration, scheduler status and next times. Persisted edits do not affect this snapshot until restart. revision is a running configuration digest, not the source editor ETag.
+      description: Live running task configuration, scheduler status and next times. Hot-reloaded immediately when configuration is saved. revision is a running configuration digest, not the source editor ETag.
       responses:
         '200':
           description: Active task snapshot
@@ -244,7 +244,7 @@ paths:
   /config/sections:
     get:
       operationId: getConfigurationSections
-      description: Persisted configuration with secret references, never resolved secret values. The revision is shared with the YAML editor. restart_required compares persisted and running configuration.
+      description: Current in-memory configuration (persisted to SQL and mirrored to config.yaml) with secret references, never resolved secret values. The revision is shared with the YAML editor. restart_required is true only when HTTP transport fields, database connection settings, or rendering pool limits (concurrency/queue_size) differ from startup.
       responses:
         '200':
           description: Configuration for form editors
@@ -260,7 +260,7 @@ paths:
           $ref: '#/components/responses/Error'
     patch:
       operationId: patchConfigurationSections
-      description: Atomically update one or more supported sections. Arrays replace the whole section; binding/rendering objects retain omitted fields. Other top-level values and their comments are retained, but YAML formatting and comments inside a replaced section may change. Anchors, aliases and merge keys require the YAML editor. Validates the entire resulting configuration, backs up and checks If-Match under the store lock. Never hot-reloads connections.
+      description: Atomically validate, persist to SQL and config.yaml, cache, and live hot-reload one or more supported runtime sections without restarting Core. Arrays replace the whole section; binding/rendering objects retain omitted fields. Other top-level values and their comments are retained, but YAML formatting and comments inside a replaced section may change. Anchors, aliases and merge keys require the YAML editor. Checks If-Match under the coordinator and store locks. restart_required is true only when HTTP transport fields, database settings, or rendering pool limits (concurrency/queue_size) differ from startup.
       parameters:
       - $ref: '#/components/parameters/IfMatch'
       requestBody:
@@ -359,7 +359,7 @@ paths:
         $ref: '#/components/requestBodies/Text'
       responses:
         '200':
-          description: Backed up and saved; running snapshot remains unchanged until restart
+          description: Persisted to SQL and config.yaml, cached, backed up, and hot-reloaded live. restart_required is true only when HTTP transport fields, database connection settings, or rendering pool limits (concurrency/queue_size) differ from startup.
           content:
             application/json:
               schema:
@@ -3307,6 +3307,12 @@ components:
           $ref: '#/components/schemas/RenderingConfig'
         password_reset:
           type: object
+        inventory_retention_days:
+          type: integer
+          minimum: 1
+          maximum: 3650
+        webui:
+          type: boolean
       minProperties: 1
     Configuration:
       type: object

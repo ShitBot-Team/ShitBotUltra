@@ -151,7 +151,7 @@ func (e *Engine) handleChatEvent(ctx context.Context, node config.Node, envelope
 }
 
 func (e *Engine) send(ctx context.Context, route config.Route, message adapter.Message) {
-	instance := e.Adapters[route.ConnectionID]
+	instance := e.Adapter(route.ConnectionID)
 	if instance == nil {
 		return
 	}
@@ -234,8 +234,9 @@ func (e *Engine) handleBot(ctx context.Context, event adapter.Event) {
 	default:
 		return
 	}
+	cfg := e.CurrentConfig()
 	for _, route := range routes {
-		node, _ := e.Config.Node(route.NodeIDs[0])
+		node, _ := cfg.Node(route.NodeIDs[0])
 		data, _ := json.Marshal(event)
 		e.Plugins.Emit(sdkextension.Event{Type: "message", NetworkID: node.NetworkID, RouteID: route.ID, Data: data})
 	}
@@ -316,12 +317,13 @@ func (e *Engine) botCommand(ctx context.Context, event adapter.Event, route conf
 	ctx = context.WithValue(ctx, botReplyContextKey{}, botReplyContext{routeID: route.ID, messageID: event.ReplyID()})
 	ctx = context.WithValue(ctx, preferredConnectionKey{}, event.ConnectionID)
 	reply := func(text string) { e.reply(ctx, route, event.ReplyID(), adapter.Text(text)) }
+	cfg := e.CurrentConfig()
 	args, err := command.Split(strings.TrimPrefix(text, "/"))
 	if err != nil || len(args) == 0 {
 		reply("命令格式无效；包含空格的玩家名请用双引号包围。")
 		return
 	}
-	node, _ := e.Config.Node(route.NodeIDs[0])
+	node, _ := cfg.Node(route.NodeIDs[0])
 	network := node.NetworkID
 	fail := func(err error) { reply(fault.Public(err).Message) }
 	if e.imageCommand(ctx, event, route, network, args) {
@@ -385,7 +387,7 @@ func (e *Engine) botCommand(ctx context.Context, event adapter.Event, route conf
 		for _, p := range players {
 			names = append(names, p.Player.Name)
 		}
-		if e.sendImage(ctx, route, event.ReplyID(), e.Config.Rendering.OnlineTemplate, map[string]any{"network_id": network, "players": players, "updated_at": time.Now().UTC()}) {
+		if e.sendImage(ctx, route, event.ReplyID(), cfg.Rendering.OnlineTemplate, map[string]any{"network_id": network, "players": players, "updated_at": time.Now().UTC()}) {
 			return
 		}
 		reply(forwarding.Clean(fmt.Sprintf("在线玩家 %d：%s", len(names), strings.Join(names, "、")), 3000))
@@ -400,7 +402,7 @@ func (e *Engine) botCommand(ctx context.Context, event adapter.Event, route conf
 }
 
 func (e *Engine) executeCustomCommand(ctx context.Context, event adapter.Event, route config.Route, network string, args []string, reply func(string), fail func(error)) bool {
-	for _, c := range e.Config.Commands {
+	for _, c := range e.CurrentConfig().Commands {
 		if c.Name != args[0] || !slices.Contains(route.NodeIDs, c.NodeID) {
 			continue
 		}
@@ -437,10 +439,11 @@ func (e *Engine) executeCustomCommand(ctx context.Context, event adapter.Event, 
 
 func (e *Engine) AfterUnbind(ctx context.Context, record binding.Record) {
 	e.Events.Publish("bindings.changed", map[string]string{"network_id": record.NetworkID})
-	if !e.Config.BindingFor(record.NetworkID).KickOnUnbind {
+	cfg := e.CurrentConfig()
+	if !cfg.BindingFor(record.NetworkID).KickOnUnbind {
 		return
 	}
-	for _, node := range e.Config.Nodes {
+	for _, node := range cfg.Nodes {
 		if node.NetworkID == record.NetworkID && slices.Contains(node.Actions, "player.kick") {
 			if _, err := e.Hub.Request(ctx, node.ID, "player.kick", bridge.Kick{Player: record.Player, Reason: "白名单或绑定已撤销"}); err != nil {
 				e.Events.Publish("kick.unconfirmed", map[string]string{"node_id": node.ID})
@@ -450,12 +453,13 @@ func (e *Engine) AfterUnbind(ctx context.Context, record binding.Record) {
 }
 
 func (e *Engine) memberLeft(ctx context.Context, event adapter.Event, routes []config.Route) {
+	cfg := e.CurrentConfig()
 	seen := map[string]bool{}
 	for _, route := range routes {
 		if !route.UnbindOnLeave {
 			continue
 		}
-		node, _ := e.Config.Node(route.NodeIDs[0])
+		node, _ := cfg.Node(route.NodeIDs[0])
 		if seen[node.NetworkID] {
 			continue
 		}
@@ -516,7 +520,7 @@ func (e *Engine) handleBotPasswordReset(ctx context.Context, event adapter.Event
 		return
 	}
 	deliveryMode := ""
-	if event.Conversation.Kind == "private" && strings.EqualFold(strings.TrimSpace(e.Config.PasswordReset.DeliveryMode), "reply") {
+	if event.Conversation.Kind == "private" && strings.EqualFold(strings.TrimSpace(e.CurrentConfig().PasswordReset.DeliveryMode), "reply") {
 		deliveryMode = "reply"
 	}
 	outcome, err := e.PasswordReset.ResetPassword(ctx, passwordreset.ResetInput{

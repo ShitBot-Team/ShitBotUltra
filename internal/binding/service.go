@@ -40,11 +40,12 @@ type cachedCode struct {
 type PolicyResolver func(networkID string) (config.Binding, bool)
 
 type Service struct {
-	db       storage.Database
-	settings config.Binding
-	resolve  PolicyResolver
-	mu       sync.Mutex
-	codes    map[string]cachedCode
+	db         storage.Database
+	settingsMu sync.RWMutex
+	settings   config.Binding
+	resolve    PolicyResolver
+	mu         sync.Mutex
+	codes      map[string]cachedCode
 }
 
 func New(db storage.Database, settings config.Binding) *Service {
@@ -55,11 +56,20 @@ func NewWithResolver(db storage.Database, settings config.Binding, resolve Polic
 	return &Service{db: db, settings: settings, resolve: resolve, codes: map[string]cachedCode{}}
 }
 
+func (s *Service) UpdateDefault(settings config.Binding) {
+	s.settingsMu.Lock()
+	s.settings = settings
+	s.settingsMu.Unlock()
+}
+
 func (s *Service) policy(network string) (config.Binding, bool) {
 	if s.resolve != nil {
 		return s.resolve(network)
 	}
-	return s.settings, true
+	s.settingsMu.RLock()
+	settings := s.settings
+	s.settingsMu.RUnlock()
+	return settings, true
 }
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)

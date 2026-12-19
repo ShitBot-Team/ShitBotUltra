@@ -1,8 +1,10 @@
 package admin
 
 import (
+	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -31,7 +33,22 @@ func (h *Handler) registerWebUI() {
 			respond(w, http.StatusBadRequest, map[string]any{"error": map[string]string{"code": "INVALID_INPUT", "message": "需要 enabled 布尔字段"}})
 			return
 		}
-		h.engine.WebUI.SetEnabled(*body.Enabled)
+		if h.engine.ConfigStore != nil {
+			raw, err := json.Marshal(*body.Enabled)
+			if err != nil {
+				writeError(w, err)
+				return
+			}
+			doc, _, rr, err := h.engine.PatchConfigSections(r.Context(), map[string]json.RawMessage{"webui": raw}, "")
+			if err != nil {
+				writeError(w, err)
+				return
+			}
+			w.Header().Set("ETag", strconv.Quote(doc.Revision))
+			h.engine.Events.Publish("config.saved", map[string]bool{"restart_required": rr})
+		} else {
+			h.engine.WebUI.SetEnabled(*body.Enabled)
+		}
 		h.engine.Events.Publish("webui.changed", h.engine.WebUI.Status())
 		respond(w, http.StatusOK, h.engine.WebUI.Status())
 	})
@@ -51,7 +68,8 @@ func (h *Handler) networks(w http.ResponseWriter, r *http.Request) {
 		Nodes            []node   `json:"nodes"`
 		Routes           []string `json:"routes"`
 	}
-	groups := h.engine.Config.EffectiveGroups()
+	cfg := h.engine.CurrentConfig()
+	groups := cfg.EffectiveGroups()
 	items := make([]network, 0, len(groups))
 	for _, g := range groups {
 		item := network{
@@ -63,17 +81,17 @@ func (h *Handler) networks(w http.ResponseWriter, r *http.Request) {
 			Routes:           []string{},
 		}
 		for _, nid := range g.NodeIDs {
-			if n, ok := h.engine.Config.Node(nid); ok {
+			if n, ok := cfg.Node(nid); ok {
 				item.Nodes = append(item.Nodes, node{ID: n.ID, ServerID: n.ServerID})
 			}
 		}
 		items = append(items, item)
 	}
-	for _, route := range h.engine.Config.Routes {
+	for _, route := range cfg.Routes {
 		if len(route.NodeIDs) == 0 {
 			continue
 		}
-		n, _ := h.engine.Config.Node(route.NodeIDs[0])
+		n, _ := cfg.Node(route.NodeIDs[0])
 		for i := range items {
 			if items[i].ID == n.NetworkID {
 				items[i].Routes = append(items[i].Routes, route.ID)

@@ -22,10 +22,11 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	cfg := h.engine.CurrentConfig()
 	nodes := h.engine.Hub.Status()
 	adapters := h.engine.AdapterStatus()
 	networks := map[string]*networkSummary{}
-	for _, g := range h.engine.Config.EffectiveGroups() {
+	for _, g := range cfg.EffectiveGroups() {
 		networks[g.ID] = &networkSummary{ID: g.ID, IdentityMode: g.IdentityMode, Counts: counts[g.ID], Nodes: len(g.NodeIDs)}
 	}
 	connectedNodes, connectedAdapters := 0, 0
@@ -62,7 +63,7 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		"host_metrics": hostMetrics,
 		"node_statuses": nodes,
 		"nodes": len(nodes), "connected_nodes": connectedNodes,
-		"adapters": len(h.engine.Config.Connections), "enabled_adapters": len(adapters), "connected_adapters": connectedAdapters,
-		"routes": len(h.engine.Config.Routes), "commands": len(h.engine.Config.Commands),
+		"adapters": len(cfg.Connections), "enabled_adapters": len(adapters), "connected_adapters": connectedAdapters,
+		"routes": len(cfg.Routes), "commands": len(cfg.Commands),
 	})
 }

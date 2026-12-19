@@ -30,7 +30,8 @@ func (e *Engine) registerDataProviders() error {
 			if json.Unmarshal(raw, &request) != nil {
 				return nil, fault.New("INVALID_INPUT", "图片数据请求无效")
 			}
-			if _, ok := e.Config.Group(request.NetworkID); !ok {
+			cfg := e.CurrentConfig()
+			if _, ok := cfg.Group(request.NetworkID); !ok {
 				return nil, fault.New("INVALID_INPUT", "未知游戏网络")
 			}
 			var value any
@@ -46,7 +47,7 @@ func (e *Engine) registerDataProviders() error {
 				value, err = e.Inventory.Get(ctx, request.NetworkID, request.ServerID, request.PlayerName, nil)
 			case "performance":
 				if len(request.NodeIDs) == 0 {
-					for _, node := range e.Config.Nodes {
+					for _, node := range cfg.Nodes {
 						if node.NetworkID == request.NetworkID {
 							request.NodeIDs = append(request.NodeIDs, node.ID)
 						}
@@ -56,7 +57,7 @@ func (e *Engine) registerDataProviders() error {
 					return nil, fault.New("INVALID_INPUT", "游戏节点数量过多")
 				}
 				for _, id := range request.NodeIDs {
-					node, ok := e.Config.Node(id)
+					node, ok := cfg.Node(id)
 					if !ok || node.NetworkID != request.NetworkID {
 						return nil, fault.New("FORBIDDEN", "请求包含其他网络的游戏节点")
 					}
@@ -101,7 +102,7 @@ func (e *Engine) sendImage(ctx context.Context, route config.Route, replyTo, tem
 	if err != nil {
 		return false
 	}
-	instance := e.Adapters[route.ConnectionID]
+	instance := e.Adapter(route.ConnectionID)
 	if instance == nil {
 		return false
 	}
@@ -117,6 +118,7 @@ func (e *Engine) sendImage(ctx context.Context, route config.Route, replyTo, tem
 
 func (e *Engine) imageCommand(ctx context.Context, event adapter.Event, route config.Route, network string, args []string) bool {
 	reply := func(text string) { e.reply(ctx, route, event.ReplyID(), adapter.Text(text)) }
+	cfg := e.CurrentConfig()
 	switch args[0] {
 	case "tps":
 		if len(args) != 1 {
@@ -124,7 +126,7 @@ func (e *Engine) imageCommand(ctx context.Context, event adapter.Event, route co
 			return true
 		}
 		servers := e.Performance(ctx, route.NodeIDs)
-		if e.sendImage(ctx, route, event.ReplyID(), e.Config.Rendering.PerformanceTemplate, map[string]any{"servers": servers, "updated_at": time.Now().UTC()}) {
+		if e.sendImage(ctx, route, event.ReplyID(), cfg.Rendering.PerformanceTemplate, map[string]any{"servers": servers, "updated_at": time.Now().UTC()}) {
 			return true
 		}
 		lines := []string{"Minecraft 服务器 TPS："}
@@ -167,7 +169,7 @@ func (e *Engine) imageCommand(ctx context.Context, event adapter.Event, route co
 				reply(fault.Public(err).Message)
 				return true
 			}
-			if !e.sendImage(ctx, route, event.ReplyID(), e.Config.Rendering.ProfileTemplate, profile) {
+			if !e.sendImage(ctx, route, event.ReplyID(), cfg.Rendering.ProfileTemplate, profile) {
 				state := "离线"
 				if profile.Online {
 					state = "在线"
@@ -189,7 +191,7 @@ func (e *Engine) imageCommand(ctx context.Context, event adapter.Event, route co
 		queryCtx, queryCancel := context.WithTimeout(ctx, 6*time.Second)
 		defer queryCancel()
 		for _, id := range route.NodeIDs {
-			node, _ := e.Config.Node(id)
+			node, _ := cfg.Node(id)
 			if slices.Contains(node.Actions, "inventory.read") {
 				data, err := e.Hub.Request(queryCtx, id, "inventory.read", map[string]any{"player": binding.Player})
 				if err == nil {
@@ -209,7 +211,7 @@ func (e *Engine) imageCommand(ctx context.Context, event adapter.Event, route co
 			reply("没有可用的背包快照。")
 			return true
 		}
-		if !e.sendImage(ctx, route, event.ReplyID(), e.Config.Rendering.InventoryTemplate, *saved) {
+		if !e.sendImage(ctx, route, event.ReplyID(), cfg.Rendering.InventoryTemplate, *saved) {
 			reply("已保存 " + name + " 的背包快照，采集时间：" + saved.CapturedAt.Format(time.RFC3339) + "；当前图片渲染不可用。")
 		}
 		return true

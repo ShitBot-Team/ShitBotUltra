@@ -22,11 +22,20 @@ func (s *Service) worker() {
 
 func (s *Service) work(run Run) {
 	s.mu.Lock()
-	item := s.byID[run.TaskID]
+	cur := s.byID[run.TaskID]
 	paused := s.storageFailed || s.closed || s.ctx.Err() != nil
+	valid := cur != nil && cur.config.Enabled && cur.generation == run.Generation
+	var taskCfg config.Task
+	if valid {
+		taskCfg = cur.config
+	}
 	s.mu.Unlock()
 	if paused {
 		s.finish(run, "canceled", "CANCELED", "调度器已暂停或关闭，尚未发送的任务已取消")
+		return
+	}
+	if !valid {
+		s.finish(run, "canceled", "CANCELED", "任务配置已变更、禁用或移除，尚未发送的任务已取消")
 		return
 	}
 	if time.Since(run.ScheduledAt) > maxDelay {
@@ -37,22 +46,34 @@ func (s *Service) work(run Run) {
 	defer cancel()
 	now := time.Now().UTC()
 	run.StartedAt = &now
+
 	s.mu.Lock()
 	if s.storageFailed || s.closed || s.ctx.Err() != nil {
 		s.mu.Unlock()
 		s.finish(run, "canceled", "CANCELED", "任务在发送前已取消")
 		return
 	}
-	err := s.repo.start(ctx, run)
-	if err != nil {
-		s.pauseLocked()
-		item.running = false
+	cur = s.byID[run.TaskID]
+	if cur == nil || !cur.config.Enabled || cur.generation != run.Generation {
 		s.mu.Unlock()
+		s.finish(run, "canceled", "CANCELED", "任务配置在发送前已变更、禁用或移除")
+		return
+	}
+	s.mu.Unlock()
+
+	if err := s.repo.start(ctx, run); err != nil {
+		emitPaused := false
+		s.mu.Lock()
+		emitPaused = s.pauseLocked()
+		s.releaseRunLocked(run.TaskID)
+		s.mu.Unlock()
+		if emitPaused {
+			s.emitEvent("tasks.paused", map[string]string{"code": "STORAGE_UNAVAILABLE"})
+		}
 		// No action was sent. Leave the durable record untouched if the write
 		// itself was ambiguous; recovery will classify it conservatively.
 		return
 	}
-	s.mu.Unlock()
 	if ctx.Err() != nil {
 		s.finish(run, "canceled", "CANCELED", "任务在发送前已取消")
 		return
@@ -61,9 +82,17 @@ func (s *Service) work(run Run) {
 		s.finish(run, "skipped", "DEADLINE_EXCEEDED", "已超过发送期限，未发送")
 		return
 	}
+	s.mu.Lock()
+	cur = s.byID[run.TaskID]
+	stillValid := !s.storageFailed && !s.closed && s.ctx.Err() == nil && cur != nil && cur.config.Enabled && cur.generation == run.Generation
+	s.mu.Unlock()
+	if !stillValid {
+		s.finish(run, "canceled", "CANCELED", "任务配置在发送前已变更、禁用或移除")
+		return
+	}
 	run.Status = "running"
-	s.emit("tasks.changed", run)
-	err = s.dispatch(ctx, item.config, run.ID)
+	s.emitEvent("tasks.changed", run)
+	err := s.dispatch(ctx, taskCfg, run.ID)
 	if err == nil {
 		s.finish(run, "succeeded", "", "目标已返回成功响应")
 		return
@@ -97,13 +126,17 @@ func (s *Service) finish(run Run, status, code, message string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	err := s.repo.finish(ctx, run)
 	cancel()
+	emitPaused := false
 	s.mu.Lock()
-	s.byID[run.TaskID].running = false
+	s.releaseRunLocked(run.TaskID)
 	if err != nil {
-		s.pauseLocked()
+		emitPaused = s.pauseLocked()
 	}
 	s.mu.Unlock()
+	if emitPaused {
+		s.emitEvent("tasks.paused", map[string]string{"code": "STORAGE_UNAVAILABLE"})
+	}
 	if err == nil {
-		s.emit("tasks.changed", run)
+		s.emitEvent("tasks.changed", run)
 	}
 }

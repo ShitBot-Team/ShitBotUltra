@@ -30,7 +30,7 @@ func (e *Engine) ObserveConversation(event adapter.Event) {
 		!adapter.ValidID(event.ID) || event.Conversation.Validate() != nil ||
 		event.Sender.Validate() != nil || event.OccurredAt.IsZero() ||
 		now.Sub(event.OccurredAt) > 2*time.Minute || event.OccurredAt.After(now.Add(30*time.Second)) ||
-		e.Adapters[event.ConnectionID] == nil {
+		e.Adapter(event.ConnectionID) == nil {
 		return
 	}
 	value := ObservedConversation{ConnectionID: event.ConnectionID, Conversation: event.Conversation, LastSeenAt: now}

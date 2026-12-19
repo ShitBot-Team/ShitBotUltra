@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/crc32"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	bridge "github.com/ShitBot-Team/ShitBotUltra/api/bridge/v1"
@@ -56,12 +56,18 @@ type Engine struct {
 	Events      *events.Bus
 	Hub         *minecraft.Hub
 	Telemetry   *telemetry.Sampler
-	Adapters    map[string]adapter.Adapter
-	AdminToken   string
-	desktopToken string
-	Dir          string
-	adminTokenMu sync.RWMutex
-	otherSecrets map[string]bool
+	Adapters        map[string]adapter.Adapter
+	AdminToken      string
+	desktopToken    string
+	Dir             string
+	configMu        sync.Mutex
+	configCache     atomic.Pointer[cachedConfigState]
+	adaptersMu      sync.RWMutex
+	managedAdapters map[string]*managedAdapter
+	adapterRegistry *registry.Registry
+	started         bool
+	adminTokenMu    sync.RWMutex
+	otherSecrets    map[string]bool
 	logger      *slog.Logger
 	commands    *command.Service
 	router      *forwarding.Router
@@ -76,8 +82,32 @@ type Engine struct {
 }
 
 func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, db storage.Database, logger *slog.Logger, factories map[string]adapter.Factory) (*Engine, error) {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	ctx, cancel := context.WithCancel(ctx)
-	e := &Engine{Config: cfg, ConfigStore: cs, DB: db, Dir: dir, logger: logger, ctx: ctx, cancel: cancel, Events: events.New(), Telemetry: telemetry.New(time.Now().UTC(), string(db.Dialect())), Adapters: map[string]adapter.Adapter{}, commands: command.New(), router: forwarding.New(cfg.Routes)}
+	hydratedState, needsSQLPersist, persistStamp, err := hydrateConfig(ctx, dir, cfg, cs, db, logger)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	cfg = hydratedState.cfg
+	e := &Engine{
+		Config:          cfg,
+		ConfigStore:     cs,
+		DB:              db,
+		Dir:             dir,
+		logger:          logger,
+		ctx:             ctx,
+		cancel:          cancel,
+		Events:          events.New(),
+		Telemetry:       telemetry.New(time.Now().UTC(), string(db.Dialect())),
+		Adapters:        map[string]adapter.Adapter{},
+		managedAdapters: map[string]*managedAdapter{},
+		commands:        command.New(),
+		router:          forwarding.New(cfg.Routes),
+	}
+	e.configCache.Store(hydratedState)
 	e.WebUI = webui.New(cfg.WebUI)
 	success := false
 	defer func() {
@@ -85,7 +115,6 @@ func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, d
 			e.Close()
 		}
 	}()
-	var err error
 	e.AdminToken, err = config.AdminSecret(dir, cfg.HTTP.AdminToken)
 	if err != nil {
 		return nil, err
@@ -93,7 +122,6 @@ func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, d
 	tokens := map[string]string{}
 	used := map[string]bool{e.AdminToken: true}
 	otherSecrets := map[string]bool{}
-	networks := map[string]string{}
 	for _, node := range cfg.Nodes {
 		token, err := config.Secret(dir, node.Token)
 		if err != nil {
@@ -105,12 +133,11 @@ func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, d
 		used[token] = true
 		otherSecrets[token] = true
 		tokens[node.ID] = token
-		networks[node.NetworkID] = node.IdentityMode
 	}
-	for _, group := range cfg.EffectiveGroups() {
-		networks[group.ID] = group.IdentityMode
-	}
-	e.Bindings = binding.NewWithResolver(db, cfg.Binding, cfg.ResolveBindingPolicy)
+	networks := buildNetworksMap(cfg)
+	e.Bindings = binding.NewWithResolver(db, cfg.Binding, func(networkID string) (config.Binding, bool) {
+		return e.CurrentConfig().ResolveBindingPolicy(networkID)
+	})
 	e.Players = player.New(db)
 	e.Inventory = inventory.New(db, cfg.InventoryRetentionDays)
 	e.Imports = shitbot.New(db, dir, cfg.Binding.MaxPlayersPerIdentity, networks)
@@ -166,6 +193,9 @@ func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, d
 	if err != nil {
 		return nil, err
 	}
+	e.Browser.SetConfigCoordinator(func() (config.Document, error) {
+		return e.CurrentDocument(), nil
+	}, e.PatchConfigSections)
 	e.Plugins, err = extension.New(ctx, dir, e)
 	if err != nil {
 		return nil, err
@@ -188,6 +218,7 @@ func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, d
 			return nil, err
 		}
 	}
+	e.adapterRegistry = r
 	for _, conn := range cfg.Connections {
 		if !conn.Enabled {
 			continue
@@ -209,6 +240,12 @@ func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, d
 			return nil, err
 		}
 		e.Adapters[conn.ID] = instance
+		e.managedAdapters[conn.ID] = &managedAdapter{
+			cfg:         conn,
+			token:       token,
+			optionsJSON: string(options),
+			instance:    instance,
+		}
 	}
 	for i := range e.queues {
 		e.queues[i] = make(chan adapter.Event, 64)
@@ -217,6 +254,15 @@ func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, d
 	e.Tasks, err = task.New(ctx, db, cfg, e.executeTask, e.Events.Publish, logger)
 	if err != nil {
 		return nil, err
+	}
+	if needsSQLPersist {
+		runtimeMap, err := config.MarshalRuntimeSections(cfg)
+		if err != nil {
+			return nil, err
+		}
+		if err := storage.SaveRuntimeConfigSections(ctx, db, runtimeMap, hydratedState.doc.Revision, persistStamp); err != nil {
+			return nil, err
+		}
 	}
 	success = true
 	return e, nil
@@ -255,11 +301,11 @@ func (e *Engine) HasCustomAdminToken() bool {
 }
 
 func (e *Engine) TokenConflictsWithOtherSecret(token string) bool {
+	e.adminTokenMu.RLock()
+	defer e.adminTokenMu.RUnlock()
 	if e.otherSecrets[token] {
 		return true
 	}
-	e.adminTokenMu.RLock()
-	defer e.adminTokenMu.RUnlock()
 	return e.desktopToken != "" && token == e.desktopToken
 }
 
@@ -290,33 +336,12 @@ func (e *Engine) Start() error {
 			}
 		}(queue)
 	}
-	for id, instance := range e.Adapters {
-		e.wg.Add(1)
-		go func(id string, instance adapter.Adapter) {
-			defer e.wg.Done()
-			err := instance.Run(e.ctx, func(ctx context.Context, event adapter.Event) error {
-				if event.ConnectionID != id || !adapter.ValidID(event.ID) || event.Sender.Validate() != nil || event.Conversation.Validate() != nil {
-					return errors.New("invalid adapter event")
-				}
-				e.ObserveConversation(event)
-				index := crc32.ChecksumIEEE([]byte(id+"\x1f"+event.Conversation.Key())) % uint32(len(e.queues))
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-e.ctx.Done():
-					return e.ctx.Err()
-				case e.queues[index] <- event:
-					return nil
-				default:
-					return adapter.ErrBusy
-				}
-			})
-			if err != nil && e.ctx.Err() == nil {
-				e.logger.Warn("机器人适配器停止", "connection", id)
-				e.Events.Publish("adapter.error", map[string]string{"connection_id": id})
-			}
-		}(id, instance)
+	e.adaptersMu.Lock()
+	e.started = true
+	for id, ma := range e.managedAdapters {
+		e.startManagedAdapterLocked(id, ma)
 	}
+	e.adaptersMu.Unlock()
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
@@ -328,7 +353,7 @@ func (e *Engine) Start() error {
 				return
 			case <-ticker.C:
 				ctx, cancel := context.WithTimeout(e.ctx, 15*time.Second)
-				err := storage.Cleanup(ctx, e.DB, e.Config.InventoryRetentionDays)
+				err := storage.Cleanup(ctx, e.DB, e.CurrentConfig().InventoryRetentionDays)
 				cancel()
 				if err != nil && e.ctx.Err() == nil {
 					e.logger.Warn("数据保留清理未完成")
@@ -366,10 +391,12 @@ func (e *Engine) Close() {
 	})
 }
 func (e *Engine) AdapterStatus() []adapter.Status {
-	result := make([]adapter.Status, 0, len(e.Adapters))
-	for _, a := range e.Adapters {
-		result = append(result, a.Status())
+	e.adaptersMu.RLock()
+	result := make([]adapter.Status, 0, len(e.managedAdapters))
+	for _, ma := range e.managedAdapters {
+		result = append(result, ma.instance.Status())
 	}
+	e.adaptersMu.RUnlock()
 	slices.SortFunc(result, func(a, b adapter.Status) int { return strings.Compare(a.ID, b.ID) })
 	return result
 }
@@ -478,7 +505,7 @@ func (e *Engine) sendPrivateMessage(ctx context.Context, actor adapter.Identity,
 	target := adapter.Conversation{Identity: actor, Kind: "private"}
 	msg := adapter.Text(text)
 	if preferredConnID, ok := ctx.Value(preferredConnectionKey{}).(string); ok && preferredConnID != "" {
-		if instance := e.Adapters[preferredConnID]; instance != nil {
+		if instance := e.Adapter(preferredConnID); instance != nil {
 			if _, err := instance.Send(ctx, target, msg); err == nil {
 				return nil
 			} else if !errors.Is(err, adapter.ErrUnsupported) {
@@ -486,7 +513,7 @@ func (e *Engine) sendPrivateMessage(ctx context.Context, actor adapter.Identity,
 			}
 		}
 	}
-	for _, conn := range e.Config.Connections {
+	for _, conn := range e.CurrentConfig().Connections {
 		if !conn.Enabled {
 			continue
 		}
@@ -506,7 +533,7 @@ func (e *Engine) sendPrivateMessage(ctx context.Context, actor adapter.Identity,
 		default:
 			continue
 		}
-		instance := e.Adapters[conn.ID]
+		instance := e.Adapter(conn.ID)
 		if instance == nil {
 			continue
 		}

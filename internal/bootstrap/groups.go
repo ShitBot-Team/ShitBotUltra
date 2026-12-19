@@ -49,13 +49,14 @@ type CommandDiagnostic struct {
 }
 
 func (e *Engine) SimulateCommand(ctx context.Context, groupID string, req CommandSimulationRequest) (CommandSimulationResult, error) {
-	if _, ok := e.Config.Group(groupID); !ok {
+	cfg := e.CurrentConfig()
+	if _, ok := cfg.Group(groupID); !ok {
 		return CommandSimulationResult{}, fault.New("NOT_FOUND", "服务器群组不存在")
 	}
 	var matched *config.Command
-	for i := range e.Config.Commands {
-		c := &e.Config.Commands[i]
-		n, ok := e.Config.Node(c.NodeID)
+	for i := range cfg.Commands {
+		c := &cfg.Commands[i]
+		n, ok := cfg.Node(c.NodeID)
 		if !ok || n.NetworkID != groupID {
 			continue
 		}
@@ -144,7 +145,8 @@ func (e *Engine) SimulateCommand(ctx context.Context, groupID string, req Comman
 }
 
 func (e *Engine) DiagnoseGroupCommands(groupID string) ([]CommandDiagnostic, error) {
-	if _, ok := e.Config.Group(groupID); !ok {
+	cfg := e.CurrentConfig()
+	if _, ok := cfg.Group(groupID); !ok {
 		return nil, fault.New("NOT_FOUND", "服务器群组不存在")
 	}
 	statusByNode := map[string]struct {
@@ -161,19 +163,19 @@ func (e *Engine) DiagnoseGroupCommands(groupID string) ([]CommandDiagnostic, err
 		}
 	}
 	groupRoutes := []string{}
-	for _, r := range e.Config.Routes {
+	for _, r := range cfg.Routes {
 		if len(r.NodeIDs) == 0 || !r.Commands {
 			continue
 		}
-		n, ok := e.Config.Node(r.NodeIDs[0])
+		n, ok := cfg.Node(r.NodeIDs[0])
 		if ok && n.NetworkID == groupID {
 			groupRoutes = append(groupRoutes, r.ID)
 		}
 	}
 
 	items := []CommandDiagnostic{}
-	for _, c := range e.Config.Commands {
-		n, ok := e.Config.Node(c.NodeID)
+	for _, c := range cfg.Commands {
+		n, ok := cfg.Node(c.NodeID)
 		if !ok || n.NetworkID != groupID {
 			continue
 		}

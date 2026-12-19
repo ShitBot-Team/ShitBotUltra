@@ -27,9 +27,10 @@ func (e *Engine) Performance(ctx context.Context, nodeIDs []string) []MinecraftP
 	result := make([]MinecraftPerformance, len(nodeIDs))
 	slots := make(chan struct{}, 4)
 	var workers sync.WaitGroup
+	cfg := e.CurrentConfig()
 	for i, id := range nodeIDs {
 		result[i].NodeID = id
-		node, ok := e.Config.Node(id)
+		node, ok := cfg.Node(id)
 		if !ok {
 			result[i].ErrorCode = "NOT_FOUND"
 			continue

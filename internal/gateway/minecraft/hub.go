@@ -62,7 +62,7 @@ type Hub struct {
 
 type session struct {
 	hub              *Hub
-	node             config.Node
+	node             atomic.Pointer[config.Node]
 	hello            bridge.Hello
 	conn             *websocket.Conn
 	ctx              context.Context
@@ -79,12 +79,93 @@ type session struct {
 	telemetryAt      time.Time
 }
 
+func (s *session) currentNode() config.Node {
+	if p := s.node.Load(); p != nil {
+		return *p
+	}
+	return config.Node{}
+}
+
+func (s *session) setNode(n config.Node) {
+	cp := n
+	cp.Actions = append([]string{}, n.Actions...)
+	s.node.Store(&cp)
+}
+
+func cloneNode(n config.Node) config.Node {
+	cp := n
+	cp.Actions = append([]string{}, n.Actions...)
+	return cp
+}
+
 func New(ctx context.Context, db storage.Database, nodes []config.Node, tokens map[string]string, handler Handler) *Hub {
-	h := &Hub{ctx: ctx, db: db, nodes: map[string]config.Node{}, tokens: tokens, handler: handler, clients: map[string]*session{}, connecting: map[string]bool{}}
+	copiedTokens := make(map[string]string, len(tokens))
+	for k, v := range tokens {
+		copiedTokens[k] = v
+	}
+	h := &Hub{ctx: ctx, db: db, nodes: map[string]config.Node{}, tokens: copiedTokens, handler: handler, clients: map[string]*session{}, connecting: map[string]bool{}}
 	for _, n := range nodes {
-		h.nodes[n.ID] = n
+		h.nodes[n.ID] = cloneNode(n)
 	}
 	return h
+}
+
+// Reconcile atomically updates registered nodes and tokens. Live sessions whose
+// credentials or structural metadata changed (or were removed) are disconnected;
+// sessions with only Actions or LoginGate changes are updated in place.
+func (h *Hub) Reconcile(nodes []config.Node, tokens map[string]string) bool {
+	nextNodes := make(map[string]config.Node, len(nodes))
+	for _, n := range nodes {
+		nextNodes[n.ID] = cloneNode(n)
+	}
+	nextTokens := make(map[string]string, len(tokens))
+	for k, v := range tokens {
+		nextTokens[k] = v
+	}
+
+	h.mu.Lock()
+	changed := len(nextNodes) != len(h.nodes) || len(nextTokens) != len(h.tokens)
+	if !changed {
+		for id, next := range nextNodes {
+			old, ok := h.nodes[id]
+			if !ok ||
+				old.NetworkID != next.NetworkID ||
+				old.ServerID != next.ServerID ||
+				old.Token != next.Token ||
+				old.IdentityMode != next.IdentityMode ||
+				old.SessionAuthority != next.SessionAuthority ||
+				old.LoginGate != next.LoginGate ||
+				!slices.Equal(old.Actions, next.Actions) ||
+				h.tokens[id] != nextTokens[id] {
+				changed = true
+				break
+			}
+		}
+	}
+	oldNodes := h.nodes
+	oldTokens := h.tokens
+	h.nodes = nextNodes
+	h.tokens = nextTokens
+	var toCancel []*session
+	for id, sess := range h.clients {
+		next, exists := nextNodes[id]
+		old := oldNodes[id]
+		if !exists ||
+			nextTokens[id] != oldTokens[id] ||
+			next.NetworkID != old.NetworkID ||
+			next.ServerID != old.ServerID ||
+			next.IdentityMode != old.IdentityMode ||
+			next.SessionAuthority != old.SessionAuthority {
+			toCancel = append(toCancel, sess)
+			continue
+		}
+		sess.setNode(next)
+	}
+	h.mu.Unlock()
+	for _, sess := range toCancel {
+		sess.cancel()
+	}
+	return changed
 }
 
 func extractHubSBUClient(r *http.Request) string {
@@ -112,13 +193,26 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid or missing sbu client header", http.StatusBadRequest)
 		return
 	}
-	node, ok := h.nodes[r.Header.Get("X-SBU-Node-ID")]
-	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") || subtle.ConstantTimeCompare([]byte(token), []byte(h.tokens[node.ID])) != 1 {
+	nodeID := r.Header.Get("X-SBU-Node-ID")
+	authHeader := r.Header.Get("Authorization")
+	token := strings.TrimPrefix(authHeader, "Bearer ")
+	h.mu.RLock()
+	node, ok := h.nodes[nodeID]
+	expectedToken := h.tokens[node.ID]
+	h.mu.RUnlock()
+	if !ok || !strings.HasPrefix(authHeader, "Bearer ") || subtle.ConstantTimeCompare([]byte(token), []byte(expectedToken)) != 1 {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	h.mu.Lock()
+	curNode, curOK := h.nodes[nodeID]
+	curToken := h.tokens[nodeID]
+	if !curOK || subtle.ConstantTimeCompare([]byte(token), []byte(curToken)) != 1 {
+		h.mu.Unlock()
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	node = curNode
 	if h.closed || h.clients[node.ID] != nil || h.connecting[node.ID] {
 		h.mu.Unlock()
 		http.Error(w, "node already connected or shutting down", http.StatusConflict)
@@ -161,17 +255,22 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s := &session{hub: h, node: node, hello: hello, conn: conn, ctx: ctx, cancel: cancel, since: time.Now().UTC(), pending: map[string]chan bridge.Envelope{}, queue: make(chan bridge.Envelope, 64), snapshotRequired: node.SessionAuthority}
+	s := &session{hub: h, hello: hello, conn: conn, ctx: ctx, cancel: cancel, since: time.Now().UTC(), pending: map[string]chan bridge.Envelope{}, queue: make(chan bridge.Envelope, 64), snapshotRequired: node.SessionAuthority}
+	s.setNode(node)
 	err = h.db.QueryRowContext(ctx, "SELECT sequence FROM bridge_cursors WHERE node_id=? AND boot_id=?", node.ID, hello.BootID).Scan(&s.cursor)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return
 	}
 	welcome := bridge.Welcome{ProtocolVersion: bridge.Version, SessionID: securefs.ID(), ServerTime: time.Now().UTC(), HeartbeatSeconds: 20, MaxMessageBytes: maxMessage, ResumeSequence: s.cursor, SnapshotRequired: s.snapshotRequired}
 	h.mu.Lock()
-	if h.closed {
+	curNode, curOK = h.nodes[node.ID]
+	curToken = h.tokens[node.ID]
+	if h.closed || !curOK || subtle.ConstantTimeCompare([]byte(token), []byte(curToken)) != 1 || curNode.NetworkID != node.NetworkID || curNode.ServerID != node.ServerID || curNode.IdentityMode != node.IdentityMode || curNode.SessionAuthority != node.SessionAuthority {
 		h.mu.Unlock()
 		return
 	}
+	s.setNode(curNode)
+	node = curNode
 	h.clients[node.ID] = s
 	h.mu.Unlock()
 	connected := false
@@ -186,14 +285,14 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if connected {
 			cleanupCtx, done := context.WithTimeout(context.Background(), 5*time.Second)
 			defer done()
-			h.handler.GameDisconnected(cleanupCtx, node, hello.BootID)
+			h.handler.GameDisconnected(cleanupCtx, s.currentNode(), hello.BootID)
 		}
 	}()
 	if err := s.write(ctx, "control", "welcome", "", welcome, nil); err != nil {
 		return
 	}
 	connected = true
-	h.handler.GameConnected(ctx, node, hello.BootID)
+	h.handler.GameConnected(ctx, s.currentNode(), hello.BootID)
 	var workers sync.WaitGroup
 	workers.Add(3)
 	go func() { defer workers.Done(); s.process() }()
@@ -210,7 +309,7 @@ func (s *session) write(ctx context.Context, kind, typ, requestID string, payloa
 	if err != nil {
 		return err
 	}
-	e := bridge.Envelope{ProtocolVersion: bridge.Version, SBU: bridgeSBUClientTag, Kind: kind, Type: typ, MessageID: securefs.ID(), RequestID: requestID, NodeID: s.node.ID, BootID: s.hello.BootID, OccurredAt: time.Now().UTC(), Payload: data, Error: remoteErr}
+	e := bridge.Envelope{ProtocolVersion: bridge.Version, SBU: bridgeSBUClientTag, Kind: kind, Type: typ, MessageID: securefs.ID(), RequestID: requestID, NodeID: s.currentNode().ID, BootID: s.hello.BootID, OccurredAt: time.Now().UTC(), Payload: data, Error: remoteErr}
 	return s.writeEnvelope(ctx, e)
 }
 
@@ -254,7 +353,7 @@ func (s *session) read() {
 			_ = s.conn.Close(websocket.StatusPolicyViolation, "invalid sbu")
 			return
 		}
-		if e.ProtocolVersion != bridge.Version || e.NodeID != s.node.ID || e.BootID != s.hello.BootID || !adapter.ValidID(e.MessageID) || !adapter.ValidID(e.Type) || len(e.Type) > 128 || e.OccurredAt.IsZero() || e.Sequence == 0 || e.Sequence > bridge.MaxSequence || e.Sequence <= last {
+		if e.ProtocolVersion != bridge.Version || e.NodeID != s.currentNode().ID || e.BootID != s.hello.BootID || !adapter.ValidID(e.MessageID) || !adapter.ValidID(e.Type) || len(e.Type) > 128 || e.OccurredAt.IsZero() || e.Sequence == 0 || e.Sequence > bridge.MaxSequence || e.Sequence <= last {
 			return
 		}
 		last = e.Sequence
@@ -322,8 +421,9 @@ func (s *session) process() {
 				}
 				timeout = min(time.Duration(e.TimeoutMS)*time.Millisecond, remaining)
 			}
+			curNode := s.currentNode()
 			ctx, cancel := context.WithTimeout(s.ctx, timeout)
-			value, err := s.hub.handler.HandleGame(ctx, s.node, e)
+			value, err := s.hub.handler.HandleGame(ctx, curNode, e)
 			cancel()
 			if e.Kind == "request" {
 				if err != nil {
@@ -345,7 +445,7 @@ func (s *session) process() {
 			case storage.DialectMySQL:
 				cursorUpsert = `INSERT INTO bridge_cursors(node_id,boot_id,sequence,updated_at) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE sequence=GREATEST(sequence,VALUES(sequence)),updated_at=VALUES(updated_at)`
 			}
-			_, err = s.hub.db.ExecContext(s.ctx, cursorUpsert, s.node.ID, s.hello.BootID, e.Sequence, time.Now().UnixMilli())
+			_, err = s.hub.db.ExecContext(s.ctx, cursorUpsert, curNode.ID, s.hello.BootID, e.Sequence, time.Now().UnixMilli())
 			if err != nil {
 				s.cancel()
 				return
@@ -373,7 +473,7 @@ func (s *session) heartbeat() {
 			ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
 			err := s.conn.Ping(ctx)
 			if err == nil {
-				s.hub.handler.GameHeartbeat(ctx, s.node, s.hello.BootID)
+				s.hub.handler.GameHeartbeat(ctx, s.currentNode(), s.hello.BootID)
 			}
 			cancel()
 			if err != nil {
@@ -385,7 +485,7 @@ func (s *session) heartbeat() {
 }
 
 func (s *session) telemetryLoop() {
-	if !slices.Contains(s.node.Actions, "tps.read") || !slices.Contains(s.hello.Capabilities, "tps.read") {
+	if !slices.Contains(s.hello.Capabilities, "tps.read") {
 		return
 	}
 	ticker := time.NewTicker(15 * time.Second)
@@ -395,6 +495,10 @@ func (s *session) telemetryLoop() {
 		case <-s.ctx.Done():
 			return
 		case <-ticker.C:
+			curNode := s.currentNode()
+			if !slices.Contains(curNode.Actions, "tps.read") {
+				continue
+			}
 			s.mu.Lock()
 			recent := time.Since(s.telemetryAt) < 10*time.Second
 			s.mu.Unlock()
@@ -402,7 +506,7 @@ func (s *session) telemetryLoop() {
 				continue
 			}
 			ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
-			_, _ = s.hub.Request(ctx, s.node.ID, "tps.read", struct{}{})
+			_, _ = s.hub.Request(ctx, curNode.ID, "tps.read", struct{}{})
 			cancel()
 		}
 	}
@@ -439,7 +543,7 @@ func (h *Hub) Request(ctx context.Context, nodeID, capability string, payload an
 	if s == nil {
 		return nil, fault.New("NODE_OFFLINE", "游戏节点离线")
 	}
-	if !slices.Contains(s.node.Actions, capability) {
+	if !slices.Contains(s.currentNode().Actions, capability) {
 		return nil, fault.New("FORBIDDEN", "节点配置未允许该动作")
 	}
 	if !slices.Contains(s.hello.Capabilities, capability) {

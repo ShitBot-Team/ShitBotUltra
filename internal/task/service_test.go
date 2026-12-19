@@ -1349,3 +1349,74 @@ func TestRepositoryCleanupRetention(t *testing.T) {
 		}
 	}
 }
+
+func TestReconcileDeleteAndReaddPreventsOverlapAndPreservesRevision(t *testing.T) {
+	db := openTestDB(t)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var mu sync.Mutex
+	calls := 0
+	svc, rec := newTestService(t, db, baseTaskConfig(intervalTask("t-readd", 300, true)), func(context.Context, config.Task, string) error {
+		mu.Lock()
+		calls++
+		first := calls == 1
+		mu.Unlock()
+		if first {
+			close(started)
+			<-release
+		}
+		return nil
+	})
+	if err := svc.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	revBefore := svc.Snapshot().Revision
+	// Unrelated config change must NOT alter task revision.
+	otherCfg := baseTaskConfig(intervalTask("t-readd", 300, true))
+	otherCfg.Binding.MaxPlayersPerIdentity = 11
+	if err := svc.Reconcile(otherCfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.Snapshot().Revision; got != revBefore {
+		t.Fatalf("unrelated config change altered task revision: got %s, want %s", got, revBefore)
+	}
+
+	// Start a manual run and block inside execute.
+	run1, err := svc.Manual(context.Background(), "t-readd", makeManualID(time.Now()), revBefore)
+	if err != nil {
+		t.Fatalf("Manual run1 failed: %v", err)
+	}
+	<-started
+
+	// Delete the task while run1 is executing, then re-add the same ID immediately.
+	if err := svc.Reconcile(baseTaskConfig()); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Reconcile(baseTaskConfig(intervalTask("t-readd", 300, true))); err != nil {
+		t.Fatal(err)
+	}
+
+	snap := svc.Snapshot()
+	if len(snap.Items) != 1 || !snap.Items[0].Running {
+		t.Fatalf("expected re-added task to remain marked running while old worker executes, got %+v", snap.Items)
+	}
+	if _, err := svc.Manual(context.Background(), "t-readd", makeManualID(time.Now()), snap.Revision); !fault.Is(err, "BUSY") {
+		t.Fatalf("expected BUSY on re-added task while old worker executes, got %v", err)
+	}
+
+	close(release)
+	rec.waitRunStatus(t, run1.ID, "succeeded")
+
+	// Still within 10s manual cooldown after old run completed.
+	if _, err := svc.Manual(context.Background(), "t-readd", makeManualID(time.Now()), snap.Revision); !fault.Is(err, "RATE_LIMITED") {
+		t.Fatalf("expected RATE_LIMITED cooldown preserved across delete+readd, got %v", err)
+	}
+
+	mu.Lock()
+	gotCalls := calls
+	mu.Unlock()
+	if gotCalls != 1 {
+		t.Fatalf("expected execute called exactly once, got %d", gotCalls)
+	}
+}

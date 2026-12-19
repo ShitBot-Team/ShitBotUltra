@@ -19,10 +19,7 @@ func (e *Engine) ConfigureUpdates(options *update.Options) error {
 			return "", "", err
 		}
 		configuration := filepath.Join(e.Dir, "backups", "before-update-"+id+".yaml")
-		doc, err := e.ConfigStore.Read()
-		if err != nil {
-			return "", "", err
-		}
+		doc := e.CurrentDocument()
 		if err := securefs.AtomicWrite(configuration, []byte(doc.Text)); err != nil {
 			return "", "", err
 		}

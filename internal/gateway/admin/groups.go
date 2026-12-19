@@ -43,7 +43,7 @@ func (h *Handler) registerGroups() {
 	h.mux.HandleFunc("POST /api/v1/database/test", h.testDatabaseConnection)
 }
 
-func (h *Handler) buildGroupDetail(ctx context.Context, g config.EffectiveGroup, counts map[string]player.Counts, nodeMap map[string]minecraft.NodeStatus) (groupDetailResponse, error) {
+func (h *Handler) buildGroupDetail(ctx context.Context, cfg config.Config, g config.EffectiveGroup, counts map[string]player.Counts, nodeMap map[string]minecraft.NodeStatus) (groupDetailResponse, error) {
 	detail := groupDetailResponse{
 		ID:               g.ID,
 		Name:             g.Name,
@@ -61,16 +61,16 @@ func (h *Handler) buildGroupDetail(ctx context.Context, g config.EffectiveGroup,
 			detail.Nodes = append(detail.Nodes, st)
 		}
 	}
-	for _, route := range h.engine.Config.Routes {
+	for _, route := range cfg.Routes {
 		if len(route.NodeIDs) == 0 {
 			continue
 		}
-		if n, ok := h.engine.Config.Node(route.NodeIDs[0]); ok && n.NetworkID == g.ID {
+		if n, ok := cfg.Node(route.NodeIDs[0]); ok && n.NetworkID == g.ID {
 			detail.Routes = append(detail.Routes, route)
 		}
 	}
-	for _, cmd := range h.engine.Config.Commands {
-		if n, ok := h.engine.Config.Node(cmd.NodeID); ok && n.NetworkID == g.ID {
+	for _, cmd := range cfg.Commands {
+		if n, ok := cfg.Node(cmd.NodeID); ok && n.NetworkID == g.ID {
 			detail.Commands = append(detail.Commands, cmd)
 		}
 	}
@@ -81,6 +81,7 @@ func (h *Handler) buildGroupDetail(ctx context.Context, g config.EffectiveGroup,
 }
 
 func (h *Handler) listGroups(w http.ResponseWriter, r *http.Request) {
+	cfg := h.engine.CurrentConfig()
 	counts, err := h.engine.Players.Summary(r.Context())
 	if err != nil {
 		writeError(w, err)
@@ -91,10 +92,10 @@ func (h *Handler) listGroups(w http.ResponseWriter, r *http.Request) {
 	for _, st := range statuses {
 		nodeMap[st.ID] = st
 	}
-	groups := h.engine.Config.EffectiveGroups()
+	groups := cfg.EffectiveGroups()
 	items := make([]groupDetailResponse, 0, len(groups))
 	for _, g := range groups {
-		detail, err := h.buildGroupDetail(r.Context(), g, counts, nodeMap)
+		detail, err := h.buildGroupDetail(r.Context(), cfg, g, counts, nodeMap)
 		if err != nil {
 			writeError(w, err)
 			return
@@ -106,7 +107,8 @@ func (h *Handler) listGroups(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) getGroup(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	g, ok := h.engine.Config.Group(id)
+	cfg := h.engine.CurrentConfig()
+	g, ok := cfg.Group(id)
 	if !ok {
 		writeError(w, fault.New("NOT_FOUND", "服务器群组不存在"))
 		return
@@ -121,7 +123,7 @@ func (h *Handler) getGroup(w http.ResponseWriter, r *http.Request) {
 	for _, st := range statuses {
 		nodeMap[st.ID] = st
 	}
-	detail, err := h.buildGroupDetail(r.Context(), g, counts, nodeMap)
+	detail, err := h.buildGroupDetail(r.Context(), cfg, g, counts, nodeMap)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -179,7 +181,7 @@ func (h *Handler) addBlacklist(w http.ResponseWriter, r *http.Request) {
 		if entry.Reason != "" {
 			kickReason += "：" + entry.Reason
 		}
-		for _, node := range h.engine.Config.Nodes {
+		for _, node := range h.engine.CurrentConfig().Nodes {
 			if node.NetworkID == id && slices.Contains(node.Actions, "player.kick") {
 				_, _ = h.engine.Hub.Request(r.Context(), node.ID, "player.kick", bridge.Kick{
 					Player: bridge.Player{Name: entry.PlayerName, UUID: entry.PlayerUUID, IdentityMode: mode},
@@ -240,14 +242,15 @@ func (h *Handler) getDatabaseStatus(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		errMsg = err.Error()
 	}
+	cfg := h.engine.CurrentConfig()
 	respond(w, http.StatusOK, map[string]any{
-		"driver":       string(h.engine.DB.Dialect()),
-		"connected":    err == nil,
-		"latency_ms":   latency,
-		"max_open":     h.engine.Config.Database.MaxOpenConns,
-		"max_idle":     h.engine.Config.Database.MaxIdleConns,
-		"has_secret":   config.IsSecretRef(h.engine.Config.Database.DSN),
-		"error":        errMsg,
+		"driver":     string(h.engine.DB.Dialect()),
+		"connected":  err == nil,
+		"latency_ms": latency,
+		"max_open":   cfg.Database.MaxOpenConns,
+		"max_idle":   cfg.Database.MaxIdleConns,
+		"has_secret": config.IsSecretRef(cfg.Database.DSN),
+		"error":      errMsg,
 	})
 }
 

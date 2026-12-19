@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"net"
 	"net/http"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/ShitBot-Team/ShitBotUltra/internal/config"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/fault"
-	"github.com/ShitBot-Team/ShitBotUltra/internal/securefs"
 	"github.com/ShitBot-Team/ShitBotUltra/sdk/adapter"
 	"gopkg.in/yaml.v3"
 )
@@ -31,18 +29,11 @@ func (h *Handler) registerNetwork() {
 }
 
 func (h *Handler) getNetworkAccess(w http.ResponseWriter, r *http.Request) {
-	doc, err := h.engine.ConfigStore.Read()
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	settings, err := h.settingsDocument(doc)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
+	doc := h.engine.CurrentDocument()
+	cfg := h.engine.CurrentConfig()
+	restartRequired := h.engine.RequiresRestart(cfg)
 	w.Header().Set("ETag", strconv.Quote(doc.Revision))
-	respond(w, http.StatusOK, h.buildNetworkAccessResponse(settings.Config.HTTP, settings.RestartRequired))
+	respond(w, http.StatusOK, h.buildNetworkAccessResponse(cfg.HTTP, restartRequired))
 }
 
 func (h *Handler) updateNetworkAccess(w http.ResponseWriter, r *http.Request) {
@@ -62,11 +53,7 @@ func (h *Handler) updateNetworkAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	doc, err := h.engine.ConfigStore.Read()
-	if err != nil {
-		writeError(w, err)
-		return
-	}
+	doc := h.engine.CurrentDocument()
 	expectedRevision := doc.Revision
 	if rawIfMatch := strings.TrimSpace(r.Header.Get("If-Match")); rawIfMatch != "" {
 		rev, unquoteErr := strconv.Unquote(rawIfMatch)
@@ -220,39 +207,22 @@ func (h *Handler) updateNetworkAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	prevToken := h.engine.CurrentAdminToken()
-	if validatedToken != "" {
-		if err := config.WriteAdminSecret(h.engine.Dir, cfg.HTTP.AdminToken, validatedToken); err != nil {
-			writeError(w, err)
-			return
-		}
-	}
-
-	savedDoc, err := h.engine.ConfigStore.Save(updatedText, expectedRevision)
+	savedDoc, savedCfg, restartRequired, err := h.engine.ApplyConfigWithAdminToken(r.Context(), updatedText, expectedRevision, validatedToken)
 	if err != nil {
-		if validatedToken != "" {
-			_ = restoreAdminSecret(h.engine.Dir, cfg.HTTP.AdminToken, prevToken)
-		}
 		writeError(w, err)
 		return
 	}
 
 	if validatedToken != "" {
-		h.engine.SetAdminToken(validatedToken)
 		h.engine.Events.Publish("admin_token.changed", map[string]any{
 			"default_admin_token":    false,
 			"has_custom_admin_token": true,
 		})
 	}
 
-	settings, err := h.settingsDocument(savedDoc)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	h.engine.Events.Publish("config.saved", map[string]bool{"restart_required": settings.RestartRequired})
+	h.engine.Events.Publish("config.saved", map[string]bool{"restart_required": restartRequired})
 	w.Header().Set("ETag", strconv.Quote(savedDoc.Revision))
-	respond(w, http.StatusOK, h.buildNetworkAccessResponse(settings.Config.HTTP, settings.RestartRequired))
+	respond(w, http.StatusOK, h.buildNetworkAccessResponse(savedCfg.HTTP, restartRequired))
 }
 
 func (h *Handler) buildNetworkAccessResponse(hcfg config.HTTP, restartRequired bool) networkAccessResponse {
@@ -406,12 +376,4 @@ func hasLinkedYAMLNode(node *yaml.Node) bool {
 		}
 	}
 	return false
-}
-
-func restoreAdminSecret(dir, ref, prevToken string) error {
-	if !strings.HasPrefix(ref, "file:") || !config.IsSecretRef(ref) || prevToken == "" {
-		return nil
-	}
-	path := filepath.Join(dir, "secrets", strings.TrimPrefix(ref, "file:"))
-	return securefs.AtomicWrite(path, []byte(prevToken+"\n"))
 }

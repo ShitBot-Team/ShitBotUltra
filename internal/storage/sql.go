@@ -174,6 +174,23 @@ func MigrateSchema(ctx context.Context, db Database, files fs.FS, prefix string,
 	return nil
 }
 
+func tableExists(ctx context.Context, q Querier, name string) (bool, error) {
+	var query string
+	switch q.Dialect() {
+	case DialectMySQL:
+		query = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?"
+	case DialectPostgres:
+		query = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name=?"
+	default:
+		query = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?"
+	}
+	var count int
+	if err := q.QueryRowContext(ctx, query, name).Scan(&count); err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
 // ExportJSONBackup writes a portable logical backup of core domain tables on non-SQLite databases.
 func ExportJSONBackup(ctx context.Context, db Database, backupDir, baseName string) (string, error) {
 	if err := securefs.PrivateDir(backupDir); err != nil {
@@ -201,16 +218,18 @@ func ExportJSONBackup(ctx context.Context, db Database, backupDir, baseName stri
 		CreatedAt  int64  `json:"created_at"`
 	}
 	payload := struct {
-		ExportedAt time.Time         `json:"exported_at"`
-		Dialect    Dialect           `json:"dialect"`
-		Revision   int64             `json:"revision"`
-		Bindings   []bindingBackup   `json:"bindings"`
-		Blacklist  []blacklistBackup `json:"blacklist"`
+		ExportedAt            time.Time              `json:"exported_at"`
+		Dialect               Dialect                `json:"dialect"`
+		Revision              int64                  `json:"revision"`
+		Bindings              []bindingBackup        `json:"bindings"`
+		Blacklist             []blacklistBackup      `json:"blacklist"`
+		RuntimeConfigSections []RuntimeConfigSection `json:"runtime_config_sections"`
 	}{
-		ExportedAt: time.Now().UTC(),
-		Dialect:    db.Dialect(),
-		Bindings:   []bindingBackup{},
-		Blacklist:  []blacklistBackup{},
+		ExportedAt:            time.Now().UTC(),
+		Dialect:               db.Dialect(),
+		Bindings:              []bindingBackup{},
+		Blacklist:             []blacklistBackup{},
+		RuntimeConfigSections: []RuntimeConfigSection{},
 	}
 
 	err := db.Transaction(ctx, func(tx Querier) error {
@@ -239,23 +258,58 @@ func ExportJSONBackup(ctx context.Context, db Database, backupDir, baseName stri
 			return err
 		}
 
-		blRows, err := tx.QueryContext(ctx, "SELECT network_id,player_name,player_uuid,reason,platform,scope,user_id,created_at FROM blacklist ORDER BY network_id,player_name")
+		hasBlacklist, err := tableExists(ctx, tx, "blacklist")
 		if err != nil {
-			// Backward-safe if backup runs before table exists in synthetic DBs.
-			return nil
-		}
-		for blRows.Next() {
-			var b blacklistBackup
-			if err := blRows.Scan(&b.NetworkID, &b.PlayerName, &b.PlayerUUID, &b.Reason, &b.Platform, &b.Scope, &b.UserID, &b.CreatedAt); err != nil {
-				blRows.Close()
-				return err
-			}
-			payload.Blacklist = append(payload.Blacklist, b)
-		}
-		if err := blRows.Close(); err != nil {
 			return err
 		}
-		return blRows.Err()
+		if hasBlacklist {
+			blRows, err := tx.QueryContext(ctx, "SELECT network_id,player_name,player_uuid,reason,platform,scope,user_id,created_at FROM blacklist ORDER BY network_id,player_name")
+			if err != nil {
+				return err
+			}
+			for blRows.Next() {
+				var b blacklistBackup
+				if err := blRows.Scan(&b.NetworkID, &b.PlayerName, &b.PlayerUUID, &b.Reason, &b.Platform, &b.Scope, &b.UserID, &b.CreatedAt); err != nil {
+					blRows.Close()
+					return err
+				}
+				payload.Blacklist = append(payload.Blacklist, b)
+			}
+			if err := blRows.Close(); err != nil {
+				return err
+			}
+			if err := blRows.Err(); err != nil {
+				return err
+			}
+		}
+
+		hasRC, err := tableExists(ctx, tx, "runtime_config_sections")
+		if err != nil {
+			return err
+		}
+		if hasRC {
+			rcRows, err := tx.QueryContext(ctx, "SELECT section_key,payload_json,revision,updated_at FROM runtime_config_sections ORDER BY section_key")
+			if err != nil {
+				return err
+			}
+			for rcRows.Next() {
+				var sec RuntimeConfigSection
+				var rawPayload string
+				if err := rcRows.Scan(&sec.Key, &rawPayload, &sec.Revision, &sec.UpdatedAt); err != nil {
+					rcRows.Close()
+					return err
+				}
+				sec.Payload = json.RawMessage(rawPayload)
+				payload.RuntimeConfigSections = append(payload.RuntimeConfigSections, sec)
+			}
+			if err := rcRows.Close(); err != nil {
+				return err
+			}
+			if err := rcRows.Err(); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return "", err

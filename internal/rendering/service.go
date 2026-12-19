@@ -97,6 +97,30 @@ func (s *Service) SetBrowser(executable, version string) error {
 	s.options.BrowserVersion = version
 	return nil
 }
+
+// UpdateOptions hot-updates browser executable, version, and per-render timeout.
+func (s *Service) UpdateOptions(options Options) error {
+	executable := strings.TrimSpace(options.BrowserPath)
+	version := strings.TrimSpace(options.BrowserVersion)
+	if options.Concurrency < 1 || options.Concurrency > 4 || options.QueueSize < 1 || options.QueueSize > 64 || options.Timeout < time.Second || options.Timeout > 2*time.Minute {
+		return errors.New("invalid render limits")
+	}
+	if (executable == "") != (version == "") {
+		return errors.New("browser path and exact browser_version must be set or cleared together")
+	}
+	if executable != "" && !securefs.IsExecutableFile(executable) {
+		return errors.New("renderer requires an existing browser executable")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return fault.New("UNAVAILABLE", "渲染服务已停止")
+	}
+	s.options.BrowserPath = executable
+	s.options.BrowserVersion = version
+	s.options.Timeout = options.Timeout
+	return nil
+}
 func (s *Service) RegisterProvider(id string, provider render.DataProvider) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -113,6 +137,7 @@ func (s *Service) Provider(ctx context.Context, id string, request json.RawMessa
 	s.mu.Lock()
 	provider := s.providers[id]
 	closed := s.closed
+	timeout := s.options.Timeout
 	s.mu.Unlock()
 	if closed {
 		return nil, fault.New("UNAVAILABLE", "渲染服务已停止")
@@ -120,7 +145,7 @@ func (s *Service) Provider(ctx context.Context, id string, request json.RawMessa
 	if provider == nil {
 		return nil, fault.New("NOT_FOUND", "图片数据提供器不存在")
 	}
-	ctx, cancel := context.WithTimeout(ctx, s.options.Timeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	value, err := provider(ctx, append(json.RawMessage(nil), request...))
 	if err != nil {
@@ -140,6 +165,7 @@ func (s *Service) Render(ctx context.Context, request render.Request) (render.Re
 	}
 	browserPath := s.options.BrowserPath
 	browserVersion := s.options.BrowserVersion
+	timeout := s.options.Timeout
 	if browserPath == "" || browserVersion == "" {
 		s.mu.Unlock()
 		return render.Result{}, fault.New("RENDERER_UNAVAILABLE", "尚未配置 Chromium 路径和固定版本")
@@ -153,7 +179,7 @@ func (s *Service) Render(ctx context.Context, request render.Request) (render.Re
 	default:
 		return render.Result{}, fault.New("BUSY", "图片任务队列已满")
 	}
-	ctx, cancel := context.WithTimeout(ctx, s.options.Timeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	stop := context.AfterFunc(s.ctx, cancel)
 	defer stop()

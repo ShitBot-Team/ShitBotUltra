@@ -17,8 +17,16 @@ import (
 )
 
 type Store struct {
-	mu  sync.Mutex
-	dir string
+	mu      sync.Mutex
+	dir     string
+	created bool
+}
+
+// Created reports whether config.yaml was freshly generated with defaults on Open.
+func (s *Store) Created() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.created
 }
 type Document struct {
 	Text     string `json:"text"`
@@ -47,6 +55,9 @@ func Open(dir string) (*Store, Config, error) {
 		data, err = yaml.Marshal(c)
 		if err == nil {
 			err = securefs.AtomicWrite(path, data)
+		}
+		if err == nil {
+			s.created = true
 		}
 	}
 	if err != nil {

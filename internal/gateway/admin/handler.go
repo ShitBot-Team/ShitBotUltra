@@ -27,7 +27,7 @@ type Handler struct {
 }
 
 func New(engine *bootstrap.Engine, status func() any, listenAddress string) *Handler {
-	h := &Handler{engine: engine, status: status, mux: http.NewServeMux(), hosts: append([]string{}, engine.Config.HTTP.AllowedHosts...)}
+	h := &Handler{engine: engine, status: status, mux: http.NewServeMux(), hosts: append([]string{}, engine.CurrentConfig().HTTP.AllowedHosts...)}
 	host, port, err := net.SplitHostPort(listenAddress)
 	if err == nil {
 		if portNum, portErr := strconv.Atoi(port); portErr == nil && portNum > 0 {
@@ -303,7 +303,7 @@ func decode(w http.ResponseWriter, r *http.Request, value any) bool {
 }
 
 func (h *Handler) network(id string) (string, error) {
-	if grp, ok := h.engine.Config.Group(id); ok {
+	if grp, ok := h.engine.CurrentConfig().Group(id); ok {
 		return grp.IdentityMode, nil
 	}
 	return "", fault.New("INVALID_INPUT", "未知目标网络")
@@ -351,15 +351,10 @@ func (h *Handler) changeAdminToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, fault.New("INVALID_INPUT", "新管理 Token 不能继续使用默认值 admin123"))
 		return
 	}
-	if h.engine.TokenConflictsWithOtherSecret(validated) {
-		writeError(w, fault.New("INVALID_INPUT", "新管理 Token 不能与节点或适配器凭据相同"))
-		return
-	}
-	if err := config.WriteAdminSecret(h.engine.Dir, h.engine.Config.HTTP.AdminToken, validated); err != nil {
+	if err := h.engine.RotateAdminToken(validated); err != nil {
 		writeError(w, err)
 		return
 	}
-	h.engine.SetAdminToken(validated)
 	h.engine.Events.Publish("admin_token.changed", map[string]any{"default_admin_token": false, "has_custom_admin_token": true})
 	respond(w, http.StatusOK, map[string]any{
 		"updated":                true,

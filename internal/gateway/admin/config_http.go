@@ -16,11 +16,7 @@ import (
 )
 
 func (h *Handler) getConfig(w http.ResponseWriter, r *http.Request) {
-	doc, err := h.engine.ConfigStore.Read()
-	if err != nil {
-		writeError(w, err)
-		return
-	}
+	doc := h.engine.CurrentDocument()
 	w.Header().Set("ETag", strconv.Quote(doc.Revision))
 	respond(w, http.StatusOK, doc)
 }
@@ -32,7 +28,7 @@ func (h *Handler) saveConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	revision, err := strconv.Unquote(r.Header.Get("If-Match"))
-	if err != nil {
+	if err != nil || revision == "" {
 		respond(w, http.StatusPreconditionRequired, map[string]any{"error": map[string]string{"code": "REVISION_REQUIRED", "message": "请在 If-Match 中提供读取时的 ETag"}})
 		return
 	}
@@ -42,31 +38,25 @@ func (h *Handler) saveConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !config.IsLoopbackListen(cfg.HTTP.Listen) {
-		if !h.engine.HasCustomAdminToken() {
-			writeError(w, fault.New("INSECURE_DEFAULT_TOKEN", "开放非本机（公网）监听前，请先修改默认管理 Token（admin123）"))
-			return
-		}
-		if cfg.HTTP.AdminToken != h.engine.Config.HTTP.AdminToken {
+		if cfg.HTTP.AdminToken != h.engine.CurrentConfig().HTTP.AdminToken {
 			tok, secretErr := config.AdminSecret(h.engine.Dir, cfg.HTTP.AdminToken)
 			if secretErr != nil || !config.HasCustomAdminToken(tok) {
 				writeError(w, fault.New("INSECURE_DEFAULT_TOKEN", "目标 http.admin_token 引用的凭据为空或仍为默认值 admin123"))
 				return
 			}
+		} else if !h.engine.HasCustomAdminToken() {
+			writeError(w, fault.New("INSECURE_DEFAULT_TOKEN", "开放非本机（公网）监听前，请先修改默认管理 Token（admin123）"))
+			return
 		}
 	}
-	doc, err := h.engine.ConfigStore.Save(body.Text, revision)
+	doc, _, restartRequired, err := h.engine.ApplyConfigText(r.Context(), body.Text, revision)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	w.Header().Set("ETag", strconv.Quote(doc.Revision))
-	settings, err := h.settingsDocument(doc)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	h.engine.Events.Publish("config.saved", map[string]bool{"restart_required": settings.RestartRequired})
-	respond(w, http.StatusOK, map[string]any{"document": doc, "restart_required": settings.RestartRequired})
+	h.engine.Events.Publish("config.saved", map[string]bool{"restart_required": restartRequired})
+	respond(w, http.StatusOK, map[string]any{"document": doc, "restart_required": restartRequired})
 }
 func (h *Handler) validateConfig(w http.ResponseWriter, r *http.Request) {
 	var body struct {

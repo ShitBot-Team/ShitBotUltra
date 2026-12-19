@@ -82,6 +82,7 @@ type preview struct {
 type Service struct {
 	db         Database
 	dir        string
+	policyMu   sync.RWMutex
 	maxPlayers int
 	networks   map[string]string
 	mu         sync.Mutex
@@ -89,7 +90,31 @@ type Service struct {
 }
 
 func New(db Database, dir string, maxPlayers int, networks map[string]string) *Service {
-	return &Service{db: db, dir: dir, maxPlayers: maxPlayers, networks: networks, previews: map[string]preview{}}
+	copied := make(map[string]string, len(networks))
+	for k, v := range networks {
+		copied[k] = v
+	}
+	return &Service{db: db, dir: dir, maxPlayers: maxPlayers, networks: copied, previews: map[string]preview{}}
+}
+
+// UpdatePolicy atomically replaces the binding quota and known network identity modes.
+func (s *Service) UpdatePolicy(maxPlayers int, networks map[string]string) {
+	copied := make(map[string]string, len(networks))
+	for k, v := range networks {
+		copied[k] = v
+	}
+	s.policyMu.Lock()
+	s.maxPlayers = maxPlayers
+	s.networks = copied
+	s.policyMu.Unlock()
+}
+
+func (s *Service) policy() (int, map[string]string) {
+	s.policyMu.RLock()
+	maxPlayers := s.maxPlayers
+	networks := s.networks
+	s.policyMu.RUnlock()
+	return maxPlayers, networks
 }
 
 var sourceID = regexp.MustCompile(`^[a-f0-9]{32}$`)

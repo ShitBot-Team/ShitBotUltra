@@ -16,11 +16,11 @@ func (e *Engine) executeTask(ctx context.Context, task config.Task, runID string
 	a := task.Action
 	switch a.Kind {
 	case "bot.message":
-		for _, route := range e.Config.Routes {
+		for _, route := range e.CurrentConfig().Routes {
 			if route.ID != a.RouteID {
 				continue
 			}
-			instance := e.Adapters[route.ConnectionID]
+			instance := e.Adapter(route.ConnectionID)
 			if instance == nil {
 				return fault.New("UNAVAILABLE", "机器人连接未启用")
 			}

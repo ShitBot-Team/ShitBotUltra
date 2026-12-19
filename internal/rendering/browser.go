@@ -136,6 +136,9 @@ type BrowserManager struct {
 	installRoot string
 	renderer    *Service
 	configStore *config.Store
+	coordMu     sync.RWMutex
+	readDocFn   func() (config.Document, error)
+	saveSecFn   func(context.Context, map[string]json.RawMessage, string) (config.Document, config.Config, bool, error)
 	publish     func(string, any)
 	goos        string
 	goarch      string
@@ -201,6 +204,40 @@ func NewBrowserManager(parent context.Context, baseDir string, renderer *Service
 		},
 	}
 	return m, nil
+}
+
+func (m *BrowserManager) SetConfigCoordinator(
+	readFn func() (config.Document, error),
+	saveSectionFn func(context.Context, map[string]json.RawMessage, string) (config.Document, config.Config, bool, error),
+) {
+	m.coordMu.Lock()
+	m.readDocFn = readFn
+	m.saveSecFn = saveSectionFn
+	m.coordMu.Unlock()
+}
+
+func (m *BrowserManager) configAccess() (func() (config.Document, error), func(context.Context, map[string]json.RawMessage, string) (config.Document, config.Config, bool, error)) {
+	m.coordMu.RLock()
+	readFn := m.readDocFn
+	saveFn := m.saveSecFn
+	m.coordMu.RUnlock()
+	return readFn, saveFn
+}
+
+func (m *BrowserManager) hasConfigSource() bool {
+	readFn, _ := m.configAccess()
+	return readFn != nil || m.configStore != nil
+}
+
+func (m *BrowserManager) readConfigDocument() (config.Document, error) {
+	readFn, _ := m.configAccess()
+	if readFn != nil {
+		return readFn()
+	}
+	if m.configStore != nil {
+		return m.configStore.Read()
+	}
+	return config.Document{}, errors.New("configuration store unavailable")
 }
 
 func (m *BrowserManager) Close() {
@@ -334,32 +371,45 @@ func (m *BrowserManager) Apply(inputPath, browserVersion, revision string) (Brow
 		return BrowserApplyResult{}, fault.New("INVALID_INPUT", "浏览器可执行文件不存在、不是常规文件或缺少执行权限")
 	}
 	storedPath := m.preferredConfigPath(resolved)
+	var prevCfgPath, prevCfgVer string
+	if m.hasConfigSource() {
+		if prevDoc, err := m.readConfigDocument(); err == nil {
+			if prevCfg, err := config.Decode([]byte(prevDoc.Text)); err == nil {
+				prevCfgPath = prevCfg.Rendering.BrowserPath
+				prevCfgVer = prevCfg.Rendering.BrowserVersion
+			}
+		}
+	}
 	var savedDoc config.Document
 	var savedCfg config.Config
-	if m.configStore != nil {
-		doc, err := m.updateRenderingSectionWithRevision(storedPath, version, revision)
+	var restartRequired bool
+	_, saveFn := m.configAccess()
+	if m.hasConfigSource() {
+		doc, cfg, rr, err := m.updateRenderingSectionWithRevision(storedPath, version, revision)
 		if err != nil {
 			return BrowserApplyResult{}, err
 		}
 		savedDoc = doc
-		savedCfg, err = config.Decode([]byte(doc.Text))
-		if err != nil {
-			return BrowserApplyResult{}, err
-		}
+		savedCfg = cfg
+		restartRequired = rr
 	}
-	if m.renderer != nil {
+	if m.renderer != nil && saveFn == nil {
 		if err := m.renderer.SetBrowser(resolved, version); err != nil {
+			if m.hasConfigSource() {
+				_, _, _, _ = m.updateRenderingSectionAuto(prevCfgPath, prevCfgVer)
+			}
 			return BrowserApplyResult{}, err
 		}
 	}
 	m.publish("rendering.browser", m.State())
 	return BrowserApplyResult{
-		Applied:        true,
-		LiveEnabled:    m.renderer != nil && m.renderer.Enabled(),
-		BrowserPath:    storedPath,
-		BrowserVersion: version,
-		Document:       savedDoc,
-		Config:         savedCfg,
+		Applied:         true,
+		LiveEnabled:     m.renderer != nil && m.renderer.Enabled(),
+		BrowserPath:     storedPath,
+		BrowserVersion:  version,
+		Document:        savedDoc,
+		Config:          savedCfg,
+		RestartRequired: restartRequired,
 	}, nil
 }
 
@@ -367,31 +417,54 @@ func (m *BrowserManager) Uninstall() (BrowserState, error) {
 	m.mu.Lock()
 	if isTaskPhaseActive(m.task.Phase) {
 		m.mu.Unlock()
-		return BrowserState{}, fault.New("BUSY", "下载任务进行中，请先取消后再卸载")
+		return BrowserState{}, fault.New("BUSY", "下载或卸载任务进行中，请稍后再试")
 	}
+	m.task = BrowserTaskState{Phase: "uninstalling", Message: "正在卸载托管 ChromeHeadlessShell", UpdatedAt: time.Now().UTC()}
 	m.mu.Unlock()
 
-	if entries, err := os.ReadDir(m.installRoot); err == nil {
-		for _, entry := range entries {
-			_ = os.RemoveAll(filepath.Join(m.installRoot, entry.Name()))
+	clearedConfig := false
+	clearedRestartRequired := false
+	if m.hasConfigSource() {
+		doc, err := m.readConfigDocument()
+		if err != nil {
+			m.mu.Lock()
+			m.task = BrowserTaskState{Phase: "failed", Error: "读取配置失败", Message: err.Error(), UpdatedAt: time.Now().UTC()}
+			state := m.buildState(m.task)
+			m.mu.Unlock()
+			m.publish("rendering.browser", state)
+			return BrowserState{}, err
+		}
+		cfg, decErr := config.Decode([]byte(doc.Text))
+		if decErr == nil && cfg.Rendering.BrowserPath != "" && isPathInside(m.installRoot, config.ResolvePath(m.baseDir, cfg.Rendering.BrowserPath)) {
+			_, _, rr, saveErr := m.updateRenderingSectionAuto("", "")
+			if saveErr != nil {
+				m.mu.Lock()
+				m.task = BrowserTaskState{Phase: "failed", Error: "更新配置失败", Message: saveErr.Error(), UpdatedAt: time.Now().UTC()}
+				state := m.buildState(m.task)
+				m.mu.Unlock()
+				m.publish("rendering.browser", state)
+				return BrowserState{}, saveErr
+			}
+			clearedConfig = true
+			clearedRestartRequired = rr
 		}
 	}
+
 	if m.renderer != nil {
 		curPath, _ := m.renderer.BrowserInfo()
 		if curPath != "" && isPathInside(m.installRoot, config.ResolvePath(m.baseDir, curPath)) {
 			_ = m.renderer.SetBrowser("", "")
 		}
 	}
-	if m.configStore != nil {
-		if doc, err := m.configStore.Read(); err == nil {
-			if cfg, err := config.Decode([]byte(doc.Text)); err == nil && cfg.Rendering.BrowserPath != "" {
-				if isPathInside(m.installRoot, config.ResolvePath(m.baseDir, cfg.Rendering.BrowserPath)) {
-					if _, saveErr := m.updateRenderingSectionAuto("", ""); saveErr == nil {
-						m.publish("config.saved", map[string]bool{"restart_required": false})
-					}
-				}
-			}
+
+	if entries, err := os.ReadDir(m.installRoot); err == nil {
+		for _, entry := range entries {
+			_ = os.RemoveAll(filepath.Join(m.installRoot, entry.Name()))
 		}
+	}
+
+	if clearedConfig {
+		m.publish("config.saved", map[string]bool{"restart_required": clearedRestartRequired})
 	}
 
 	m.mu.Lock()
@@ -412,8 +485,8 @@ func (m *BrowserManager) buildState(task BrowserTaskState) BrowserState {
 		runtimePath, runtimeVersion = m.renderer.BrowserInfo()
 	}
 	var cfgPath, cfgVersion string
-	if m.configStore != nil {
-		if doc, err := m.configStore.Read(); err == nil {
+	if m.hasConfigSource() {
+		if doc, err := m.readConfigDocument(); err == nil {
 			if cfg, err := config.Decode([]byte(doc.Text)); err == nil {
 				cfgPath = cfg.Rendering.BrowserPath
 				cfgVersion = cfg.Rendering.BrowserVersion
@@ -709,16 +782,33 @@ func (m *BrowserManager) maybeApplyInstalledBrowser(applyConfig bool, finalAbs, 
 	if !applyConfig {
 		return ""
 	}
-	if m.renderer != nil {
-		_ = m.renderer.SetBrowser(finalAbs, product)
-	}
-	if m.configStore == nil {
+	_, saveFn := m.configAccess()
+	if !m.hasConfigSource() {
+		if m.renderer != nil {
+			if err := m.renderer.SetBrowser(finalAbs, product); err != nil {
+				return "（已安装完成，但加载到当前运行实例失败：" + err.Error() + "）"
+			}
+		}
 		return ""
 	}
-	if _, err := m.updateRenderingSectionAuto(storedPath, product); err != nil {
-		return "（已加载到当前运行实例，但写入 config.yaml 失败：" + err.Error() + "）"
+	prevCfgPath, prevCfgVer := "", ""
+	if prevDoc, err := m.readConfigDocument(); err == nil {
+		if prevCfg, err := config.Decode([]byte(prevDoc.Text)); err == nil {
+			prevCfgPath = prevCfg.Rendering.BrowserPath
+			prevCfgVer = prevCfg.Rendering.BrowserVersion
+		}
 	}
-	m.publish("config.saved", map[string]bool{"restart_required": false})
+	_, _, rr, err := m.updateRenderingSectionAuto(storedPath, product)
+	if err != nil {
+		return "（已安装完成，但写入配置失败：" + err.Error() + "）"
+	}
+	if m.renderer != nil && saveFn == nil {
+		if setErr := m.renderer.SetBrowser(finalAbs, product); setErr != nil {
+			_, _, _, _ = m.updateRenderingSectionAuto(prevCfgPath, prevCfgVer)
+			return "（配置回滚：加载到当前运行实例失败：" + setErr.Error() + "）"
+		}
+	}
+	m.publish("config.saved", map[string]bool{"restart_required": rr})
 	return ""
 }
 
@@ -768,48 +858,60 @@ func (m *BrowserManager) preferredConfigPath(absPath string) string {
 	return absPath
 }
 
-func (m *BrowserManager) updateRenderingSectionAuto(browserPath, browserVersion string) (config.Document, error) {
+func (m *BrowserManager) updateRenderingSectionAuto(browserPath, browserVersion string) (config.Document, config.Config, bool, error) {
 	for attempt := 0; attempt < 3; attempt++ {
-		doc, err := m.configStore.Read()
+		doc, err := m.readConfigDocument()
 		if err != nil {
-			return config.Document{}, err
+			return config.Document{}, config.Config{}, false, err
 		}
-		saved, err := m.updateRenderingSectionWithRevision(browserPath, browserVersion, doc.Revision)
+		saved, cfg, rr, err := m.updateRenderingSectionWithRevision(browserPath, browserVersion, doc.Revision)
 		if err == nil {
-			return saved, nil
+			return saved, cfg, rr, nil
 		}
 		if fault.Public(err).Code != "REVISION_CONFLICT" {
-			return config.Document{}, err
+			return config.Document{}, config.Config{}, false, err
 		}
 	}
-	return config.Document{}, fault.New("REVISION_CONFLICT", "配置正被其他编辑者并发修改，请重试")
+	return config.Document{}, config.Config{}, false, fault.New("REVISION_CONFLICT", "配置正被其他编辑者并发修改，请重试")
 }
 
-func (m *BrowserManager) updateRenderingSectionWithRevision(browserPath, browserVersion, revision string) (config.Document, error) {
-	doc, err := m.configStore.Read()
+func (m *BrowserManager) updateRenderingSectionWithRevision(browserPath, browserVersion, revision string) (config.Document, config.Config, bool, error) {
+	doc, err := m.readConfigDocument()
 	if err != nil {
-		return config.Document{}, err
+		return config.Document{}, config.Config{}, false, err
 	}
 	if revision == "" || doc.Revision != revision {
-		return config.Document{}, fault.New("REVISION_CONFLICT", "配置已变更，请重新读取后再应用")
+		return config.Document{}, config.Config{}, false, fault.New("REVISION_CONFLICT", "配置已变更，请重新读取后再应用")
 	}
 	cfg, err := config.Decode([]byte(doc.Text))
 	if err != nil {
-		return config.Document{}, fault.New("INVALID_CONFIG", err.Error())
+		return config.Document{}, config.Config{}, false, fault.New("INVALID_CONFIG", err.Error())
 	}
 	cfg.Rendering.BrowserPath = browserPath
 	cfg.Rendering.BrowserVersion = browserVersion
 	rawRendering, err := json.Marshal(cfg.Rendering)
 	if err != nil {
-		return config.Document{}, err
+		return config.Document{}, config.Config{}, false, err
+	}
+	_, saveFn := m.configAccess()
+	if saveFn != nil {
+		return saveFn(m.ctx, map[string]json.RawMessage{"rendering": rawRendering}, revision)
 	}
 	text, err := config.SectionText(doc.Text, map[string]json.RawMessage{"rendering": rawRendering})
 	if err != nil {
-		return config.Document{}, err
+		return config.Document{}, config.Config{}, false, err
 	}
-	return m.configStore.Save(text, revision)
+	saved, err := m.configStore.Save(text, revision)
+	if err != nil {
+		return config.Document{}, config.Config{}, false, err
+	}
+	savedCfg, err := config.Decode([]byte(saved.Text))
+	if err != nil {
+		return config.Document{}, config.Config{}, false, err
+	}
+	return saved, savedCfg, false, nil
 }
 
 func isTaskPhaseActive(phase string) bool {
-	return phase == "downloading" || phase == "extracting" || phase == "probing"
+	return phase == "downloading" || phase == "extracting" || phase == "probing" || phase == "uninstalling"
 }

@@ -19,8 +19,8 @@ func TestEmptyDSNRejected(t *testing.T) {
 }
 
 func TestSchemaV5MigrationsEmbedded(t *testing.T) {
-	if schemaVersion != 5 {
-		t.Fatalf("schemaVersion = %d, want 5", schemaVersion)
+	if schemaVersion != 6 {
+		t.Fatalf("schemaVersion = %d, want 6", schemaVersion)
 	}
 
 	raw, err := migrations.ReadFile("migrations/005.sql")
@@ -47,7 +47,15 @@ func TestSchemaV5MigrationsEmbedded(t *testing.T) {
 		}
 	}
 
-	// Ensure all migrations 001..005 exist and split cleanly without empty scripts.
+	rawV6, err := migrations.ReadFile("migrations/006.sql")
+	if err != nil {
+		t.Fatalf("read migrations/006.sql: %v", err)
+	}
+	if !strings.Contains(string(rawV6), "CREATE TABLE IF NOT EXISTS runtime_config_sections") {
+		t.Fatalf("migrations/006.sql missing runtime_config_sections table")
+	}
+
+	// Ensure all migrations 001..006 exist and split cleanly without empty scripts.
 	for v := 1; v <= schemaVersion; v++ {
 		name := fmt.Sprintf("migrations/%03d.sql", v)
 		data, err := migrations.ReadFile(name)

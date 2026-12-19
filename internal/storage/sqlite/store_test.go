@@ -89,7 +89,7 @@ func TestOpenPragmasTablesAndIdempotentReopen(t *testing.T) {
 		"metadata", "bindings", "bind_codes", "bind_attempts",
 		"bridge_cursors", "consumed_events", "player_stats",
 		"inventory_snapshots", "import_jobs", "task_cursors", "task_runs", "blacklist",
-		"player_emails", "password_reset_records",
+		"player_emails", "password_reset_records", "runtime_config_sections",
 	}
 	for _, tbl := range requiredTables {
 		var name string
@@ -137,7 +137,7 @@ func TestOpenRejectsNewerSchemaVersion(t *testing.T) {
 	}
 
 	_, err = Open(ctx, dbPath)
-	if err == nil || err.Error() != "database schema 99 is newer than supported 5" {
+	if err == nil || err.Error() != "database schema 99 is newer than supported 6" {
 		t.Fatalf("Open future schema = %v, want schema-newer error", err)
 	}
 }
@@ -188,8 +188,8 @@ func TestMigrateV2ToV3RecoversManualCooldown(t *testing.T) {
 	if err := store.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 5 {
-		t.Fatalf("upgraded user_version = %d, want 5", version)
+	if version != 6 {
+		t.Fatalf("upgraded user_version = %d, want 6", version)
 	}
 
 	checkManualAt := func(taskID string, want int64) {

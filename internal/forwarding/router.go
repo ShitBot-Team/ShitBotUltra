@@ -3,29 +3,60 @@ package forwarding
 import (
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/ShitBot-Team/ShitBotUltra/internal/config"
 	"github.com/ShitBot-Team/ShitBotUltra/sdk/adapter"
 )
 
-type Router struct{ routes []config.Route }
+type Router struct {
+	mu     sync.RWMutex
+	routes []config.Route
+}
 
-func New(routes []config.Route) *Router { return &Router{routes: routes} }
+func cloneRoutes(routes []config.Route) []config.Route {
+	out := make([]config.Route, len(routes))
+	for i, route := range routes {
+		cp := route
+		cp.NodeIDs = append([]string{}, route.NodeIDs...)
+		out[i] = cp
+	}
+	return out
+}
+
+func New(routes []config.Route) *Router { return &Router{routes: cloneRoutes(routes)} }
+
+// Replace atomically swaps the active forwarding routes.
+func (r *Router) Replace(routes []config.Route) {
+	cloned := cloneRoutes(routes)
+	r.mu.Lock()
+	r.routes = cloned
+	r.mu.Unlock()
+}
+
 func (r *Router) FromBot(e adapter.Event) []config.Route {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	result := []config.Route{}
 	for _, route := range r.routes {
 		if route.ConnectionID == e.ConnectionID && route.Conversation == e.Conversation {
-			result = append(result, route)
+			cp := route
+			cp.NodeIDs = append([]string{}, route.NodeIDs...)
+			result = append(result, cp)
 		}
 	}
 	return result
 }
 func (r *Router) FromGame(nodeID string) []config.Route {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	result := []config.Route{}
 	for _, route := range r.routes {
 		if slices.Contains(route.NodeIDs, nodeID) {
-			result = append(result, route)
+			cp := route
+			cp.NodeIDs = append([]string{}, route.NodeIDs...)
+			result = append(result, cp)
 		}
 	}
 	return result

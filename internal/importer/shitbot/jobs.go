@@ -94,8 +94,9 @@ func (s *Service) loadPreviewSources(ctx context.Context, request Request, p *pr
 	for _, id := range request.Exclude {
 		exclude[id] = true
 	}
+	_, networks := s.policy()
 	for _, source := range request.Sources {
-		if mode, ok := s.networks[source.NetworkID]; !ok || mode != source.IdentityMode {
+		if mode, ok := networks[source.NetworkID]; !ok || mode != source.IdentityMode {
 			return fault.New("INVALID_INPUT", "导入范围或身份模式与目标网络不一致")
 		}
 		if _, exists := p.hashes[source.ID]; exists {
@@ -146,6 +147,7 @@ func (s *Service) loadPreviewSources(ctx context.Context, request Request, p *pr
 }
 
 func (s *Service) evaluatePreviewRows(ctx context.Context, tx storage.Querier, p *preview) error {
+	maxPlayers, _ := s.policy()
 	names := map[string]int{}
 	foldedNames := map[string]int{}
 	uuids := map[string]int{}
@@ -225,7 +227,7 @@ func (s *Service) evaluatePreviewRows(ctx context.Context, tx storage.Querier, p
 			}
 			count++
 			counts[ownerKey] = count
-			if count > s.maxPlayers {
+			if count > maxPlayers {
 				r.Status = "conflict"
 				r.Reason = "合并后超过账号绑定上限"
 			}
@@ -277,6 +279,7 @@ func (s *Service) Commit(ctx context.Context, id string) (Report, error) {
 	p.report.Backup = filepath.Base(backupPath)
 	now := time.Now().UTC()
 	p.report.CommittedAt = &now
+	maxPlayers, _ := s.policy()
 	err = s.db.Transaction(ctx, func(tx storage.Querier) error {
 		revision, err := storage.LockRevision(ctx, tx)
 		if err != nil {
@@ -287,7 +290,7 @@ func (s *Service) Commit(ctx context.Context, id string) (Report, error) {
 		}
 		for _, row := range p.report.Rows {
 			if row.Status == "add" {
-				if err := binding.Insert(ctx, tx, row.Record, s.maxPlayers); err != nil {
+				if err := binding.Insert(ctx, tx, row.Record, maxPlayers); err != nil {
 					return err
 				}
 				if _, err := tx.ExecContext(ctx, "DELETE FROM bind_codes WHERE network_id=? AND player_name=?", row.Record.NetworkID, row.Record.Player.Name); err != nil {

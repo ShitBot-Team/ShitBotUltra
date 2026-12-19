@@ -16,7 +16,7 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-const schemaVersion = 5
+const schemaVersion = 6
 
 type Store struct {
 	*storage.SQLStore
