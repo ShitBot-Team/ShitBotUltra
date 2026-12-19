@@ -331,6 +331,51 @@ paths:
                 type: string
         default:
           $ref: '#/components/responses/Error'
+  /ws/ticket:
+    post:
+      operationId: issueWebSocketTicket
+      description: Mints a single-use, 30-second WebSocket authentication ticket bound to the current admin (or loopback desktop) token so browser WebSocket clients do not expose the Bearer token in URLs. Rotating the admin token invalidates unused tickets.
+      responses:
+        '200':
+          description: Single-use WebSocket ticket
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [ticket, expires_in]
+                properties:
+                  ticket:
+                    type: string
+                  expires_in:
+                    type: integer
+                    const: 30
+        default:
+          $ref: '#/components/responses/Error'
+  /ws:
+    get:
+      operationId: streamEventsWebSocket
+      description: WebSocket event stream (ws-v1). Validates sbu client tag via X-SBU-Client, sbu header, or sbu query parameter before authentication. Browser clients may authenticate with a single-use ticket minted by POST /api/v1/ws/ticket instead of passing a Bearer token.
+      parameters:
+      - in: query
+        name: sbu
+        schema:
+          type: string
+      - in: query
+        name: ticket
+        description: Optional single-use ticket from POST /api/v1/ws/ticket. When provided, an invalid, expired, reused, or post-rotation ticket fails with 401 even on loopback.
+        schema:
+          type: string
+      - in: query
+        name: after
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      responses:
+        '101':
+          description: Upgraded WebSocket event stream emitting connected, pong, and live event frames
+        default:
+          $ref: '#/components/responses/Error'
   /config:
     get:
       operationId: getConfiguration

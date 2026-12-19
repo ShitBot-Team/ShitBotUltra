@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ShitBot-Team/ShitBotUltra/internal/bootstrap"
@@ -19,15 +20,24 @@ import (
 	"github.com/ShitBot-Team/ShitBotUltra/internal/securefs"
 )
 
+type wsTicket struct {
+	token        string
+	loopbackOnly bool
+	bindDesktop  bool
+	expiresAt    time.Time
+}
+
 type Handler struct {
-	engine *bootstrap.Engine
-	status func() any
-	hosts  []string
-	mux    *http.ServeMux
+	engine     *bootstrap.Engine
+	status     func() any
+	hosts      []string
+	mux        *http.ServeMux
+	wsTicketMu sync.Mutex
+	wsTickets  map[string]wsTicket
 }
 
 func New(engine *bootstrap.Engine, status func() any, listenAddress string) *Handler {
-	h := &Handler{engine: engine, status: status, mux: http.NewServeMux(), hosts: append([]string{}, engine.CurrentConfig().HTTP.AllowedHosts...)}
+	h := &Handler{engine: engine, status: status, mux: http.NewServeMux(), hosts: append([]string{}, engine.CurrentConfig().HTTP.AllowedHosts...), wsTickets: map[string]wsTicket{}}
 	host, port, err := net.SplitHostPort(listenAddress)
 	if err == nil {
 		if portNum, portErr := strconv.Atoi(port); portErr == nil && portNum > 0 {
@@ -55,6 +65,7 @@ func New(engine *bootstrap.Engine, status func() any, listenAddress string) *Han
 		respond(w, http.StatusOK, map[string]any{"nodes": engine.Hub.Status(), "adapters": engine.AdapterStatus()})
 	})
 	h.mux.HandleFunc("GET /api/v1/events", h.stream)
+	h.mux.HandleFunc("POST /api/v1/ws/ticket", h.issueWSTicket)
 	h.mux.HandleFunc("GET /api/v1/ws", h.streamWebSocket)
 	h.mux.HandleFunc("GET /api/v1/config", h.getConfig)
 	h.mux.HandleFunc("PUT /api/v1/config", h.saveConfig)
@@ -108,7 +119,7 @@ func (h *Handler) checkOrigin(w http.ResponseWriter, r *http.Request) bool {
 		if r.TLS != nil {
 			scheme = "https"
 		}
-		if err != nil || u.User != nil || u.Host != r.Host || u.Scheme != scheme || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		if err != nil || u.User != nil || !strings.EqualFold(u.Host, r.Host) || u.Scheme != scheme || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 			writeError(w, fault.New("FORBIDDEN", "跨源管理请求被拒绝"))
 			return false
 		}
@@ -177,6 +188,20 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request) bool {
 			return false
 		}
 		return true
+	}
+	if r.URL.Path == "/api/v1/ws" {
+		if vals, hasTicket := r.URL.Query()["ticket"]; hasTicket {
+			if len(vals) != 1 || vals[0] == "" || !h.validateAndConsumeWSTicket(vals[0], isLocal) {
+				w.Header().Set("WWW-Authenticate", "Bearer")
+				respond(w, http.StatusUnauthorized, map[string]any{"error": map[string]string{"code": "UNAUTHORIZED", "message": "WebSocket 票据无效、已过期或已被使用"}})
+				return false
+			}
+			if !isLocal && !h.engine.HasCustomAdminToken() {
+				respond(w, http.StatusForbidden, map[string]any{"error": fault.New("INSECURE_DEFAULT_TOKEN", "远程访问前必须先在本机设置自定义管理员 Token")})
+				return false
+			}
+			return true
+		}
 	}
 	if isLocal {
 		return true

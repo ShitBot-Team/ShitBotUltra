@@ -150,3 +150,166 @@ func TestDesktopTokenSurvivesAdminTokenRotationLoopbackOnly(t *testing.T) {
 		t.Fatalf("expected 400 when admin_token tries to reuse desktop token, got %d", recCollision.Code)
 	}
 }
+
+func TestAdminWebSocketSingleUseTicket(t *testing.T) {
+	env := newAdminTestEnv(t, nil)
+	defer env.engine.Close()
+
+	// Rotate to a custom token so both remote-style and token-bound checks apply.
+	const customToken = "ws-ticket-custom-admin-token-2026"
+	rotRec := doAdminJSON(t, env.handler, http.MethodPut, "/api/v1/admin-token", config.DefaultAdminToken, "", map[string]string{
+		"new_token": customToken,
+	})
+	if rotRec.Code != http.StatusOK {
+		t.Fatalf("PUT /admin-token failed: %d %s", rotRec.Code, rotRec.Body.String())
+	}
+
+	// Missing sbu header rejected with 400 on POST /api/v1/ws/ticket.
+	noSBU := httptest.NewRequest(http.MethodPost, "/api/v1/ws/ticket", nil)
+	noSBU.Host = "127.0.0.1:8080"
+	noSBU.RemoteAddr = "127.0.0.1:54321"
+	noSBU.Header.Set("Authorization", "Bearer "+customToken)
+	noSBURec := httptest.NewRecorder()
+	env.handler.ServeHTTP(noSBURec, noSBU)
+	if noSBURec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 missing sbu on POST /ws/ticket, got %d: %s", noSBURec.Code, noSBURec.Body.String())
+	}
+
+	// Mint ticket via HTTP handler.
+	mintTicket := func(token string) string {
+		t.Helper()
+		rec := doAdminJSON(t, env.handler, http.MethodPost, "/api/v1/ws/ticket", token, "", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("POST /api/v1/ws/ticket = %d: %s", rec.Code, rec.Body.String())
+		}
+		var body struct {
+			Ticket    string `json:"ticket"`
+			ExpiresIn int    `json:"expires_in"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Ticket == "" || body.ExpiresIn != 30 {
+			t.Fatalf("unexpected ticket response: %+v", body)
+		}
+		return body.Ticket
+	}
+
+	// Start live WS server backed by the same handler.
+	srv := httptest.NewUnstartedServer(nil)
+	env.handler.hosts = append(env.handler.hosts, srv.Listener.Addr().String())
+	srv.Config.Handler = env.handler
+	srv.Start()
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/ws"
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Valid ticket with missing sbu still fails with 400 (and ticket is not bypassed).
+	t1 := mintTicket(customToken)
+	_, resp, err := websocket.Dial(ctx, wsURL+"?ticket="+t1, nil)
+	if err == nil || resp == nil || resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 missing sbu with valid ticket, got err=%v resp=%v", err, resp)
+	}
+
+	// Same-origin browser upgrade with ?sbu=sbu-webui&ticket=<ticket> succeeds once and receives connected frame.
+	conn, _, err := websocket.Dial(ctx, wsURL+"?sbu=sbu-webui&ticket="+t1, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": {srv.URL}},
+	})
+	if err != nil {
+		t.Fatalf("ticket-authenticated ws dial failed: %v", err)
+	}
+	_, rawHello, err := conn.Read(ctx)
+	if err != nil {
+		conn.CloseNow()
+		t.Fatalf("read connected frame failed: %v", err)
+	}
+	var hello struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(rawHello, &hello); err != nil || hello.Type != "connected" {
+		conn.CloseNow()
+		t.Fatalf("expected connected frame, got %s (err=%v)", string(rawHello), err)
+	}
+	_ = conn.Close(websocket.StatusNormalClosure, "ok")
+
+	// Reusing the exact same ticket fails with 401 (even on loopback).
+	_, resp, err = websocket.Dial(ctx, wsURL+"?sbu=sbu-webui&ticket="+t1, nil)
+	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on reused ticket, got err=%v resp=%v", err, resp)
+	}
+
+	// Invalid ticket fails with 401 (even on loopback).
+	_, resp, err = websocket.Dial(ctx, wsURL+"?sbu=sbu-webui&ticket=bogus-ticket", nil)
+	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on invalid ticket, got err=%v resp=%v", err, resp)
+	}
+
+	// Ticket minted before admin token rotation fails with 401 after rotation.
+	t2 := mintTicket(customToken)
+	rotRec = doAdminJSON(t, env.handler, http.MethodPut, "/api/v1/admin-token", customToken, "", map[string]string{
+		"new_token": "ws-ticket-rotated-admin-token-2026",
+	})
+	if rotRec.Code != http.StatusOK {
+		t.Fatalf("second PUT /admin-token failed: %d %s", rotRec.Code, rotRec.Body.String())
+	}
+	_, resp, err = websocket.Dial(ctx, wsURL+"?sbu=sbu-webui&ticket="+t2, nil)
+	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on ticket after token rotation, got err=%v resp=%v", err, resp)
+	}
+
+	// Tokenless loopback POST /api/v1/ws/ticket mints a loopbackOnly ticket rejected from non-loopback RemoteAddr.
+	loopbackNoTokTicket := mintTicket("")
+	remoteNoTokReq := httptest.NewRequest(http.MethodGet, "/api/v1/ws?sbu=sbu-webui&ticket="+loopbackNoTokTicket, nil)
+	remoteNoTokReq.Host = "127.0.0.1:8080"
+	remoteNoTokReq.RemoteAddr = "192.0.2.1:1234"
+	remoteNoTokRec := httptest.NewRecorder()
+	env.handler.ServeHTTP(remoteNoTokRec, remoteNoTokReq)
+	if remoteNoTokRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when tokenless loopback ticket redeemed from non-loopback, got %d: %s", remoteNoTokRec.Code, remoteNoTokRec.Body.String())
+	}
+
+	// DesktopToken ticket is rejected from non-loopback RemoteAddr (401).
+	const desktopToken = "ws-desktop-trust-token-0123456789abcdef012345"
+	env.engine.SetDesktopToken(desktopToken)
+	desktopTicket := mintTicket(desktopToken)
+	remoteDesktopReq := httptest.NewRequest(http.MethodGet, "/api/v1/ws?sbu=sbu-webui&ticket="+desktopTicket, nil)
+	remoteDesktopReq.Host = "127.0.0.1:8080"
+	remoteDesktopReq.RemoteAddr = "192.0.2.1:1234"
+	remoteDesktopRec := httptest.NewRecorder()
+	env.handler.ServeHTTP(remoteDesktopRec, remoteDesktopReq)
+	if remoteDesktopRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when desktopToken ticket redeemed from non-loopback, got %d: %s", remoteDesktopRec.Code, remoteDesktopRec.Body.String())
+	}
+
+	// Duplicate ticket query params return 401.
+	_, resp, err = websocket.Dial(ctx, wsURL+"?sbu=sbu-webui&ticket=a&ticket=b", nil)
+	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on duplicate ticket query params, got err=%v resp=%v", err, resp)
+	}
+
+	// Cross-origin Origin: http://evil.example returns 403 on both /api/v1/ws and /api/v1/ws/ticket.
+	_, resp, err = websocket.Dial(ctx, wsURL+"?sbu=sbu-webui", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": {"http://evil.example"}},
+	})
+	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 on cross-origin /api/v1/ws, got err=%v resp=%v", err, resp)
+	}
+	crossTicketReq := httptest.NewRequest(http.MethodPost, "/api/v1/ws/ticket", nil)
+	crossTicketReq.Host = "127.0.0.1:8080"
+	crossTicketReq.RemoteAddr = "127.0.0.1:54321"
+	crossTicketReq.Header.Set("X-SBU-Client", "sbu-webui")
+	crossTicketReq.Header.Set("Origin", "http://evil.example")
+	crossTicketRec := httptest.NewRecorder()
+	env.handler.ServeHTTP(crossTicketRec, crossTicketReq)
+	if crossTicketRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on cross-origin /api/v1/ws/ticket, got %d: %s", crossTicketRec.Code, crossTicketRec.Body.String())
+	}
+
+	// Invalid after query parameter returns 400.
+	_, resp, err = websocket.Dial(ctx, wsURL+"?sbu=sbu-webui&after=abc", nil)
+	if err == nil || resp == nil || resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 on invalid after=abc, got err=%v resp=%v", err, resp)
+	}
+}
