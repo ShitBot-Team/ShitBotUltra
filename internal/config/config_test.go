@@ -139,6 +139,9 @@ func TestDatabaseValidation(t *testing.T) {
 
 func TestPasswordResetValidationAndSMTPSecret(t *testing.T) {
 	cfg := Defaults()
+	if cfg.PasswordReset.ExecutionMode != "bridge" {
+		t.Fatalf("expected default password_reset.execution_mode to be bridge, got %q", cfg.PasswordReset.ExecutionMode)
+	}
 	cfg.Nodes = []Node{{ID: "survival", NetworkID: "main", ServerID: "survival", Token: "file:survival.token", IdentityMode: "offline", SessionAuthority: true}}
 	cfg.PasswordReset = PasswordResetConfig{
 		Enabled:                 true,

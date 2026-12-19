@@ -195,7 +195,7 @@ func Defaults() Config {
 			AllowCustomPassword:     true,
 			RequireForceChange:      true,
 			DeliveryMode:            "auto",
-			ExecutionMode:           "auto",
+			ExecutionMode:           "bridge",
 			CommandTemplate:         "authme password {player} {password}",
 			SMTP: SMTPConfig{
 				Port:            465,

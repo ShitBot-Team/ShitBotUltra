@@ -519,8 +519,13 @@ func (e *Engine) handleBotPasswordReset(ctx context.Context, event adapter.Event
 		fail(err)
 		return
 	}
+	configuredDelivery := strings.ToLower(strings.TrimSpace(e.CurrentConfig().PasswordReset.DeliveryMode))
+	if event.Conversation.Kind != "private" && configuredDelivery == "reply" {
+		reply("为防止临时密码在群聊中泄露，请私聊机器人使用 /resetpassword，或将投递方式改为 private_message / email / auto。")
+		return
+	}
 	deliveryMode := ""
-	if event.Conversation.Kind == "private" && strings.EqualFold(strings.TrimSpace(e.CurrentConfig().PasswordReset.DeliveryMode), "reply") {
+	if event.Conversation.Kind == "private" && configuredDelivery == "reply" {
 		deliveryMode = "reply"
 	}
 	outcome, err := e.PasswordReset.ResetPassword(ctx, passwordreset.ResetInput{
@@ -540,7 +545,7 @@ func (e *Engine) handleBotPasswordReset(ctx context.Context, event adapter.Event
 		"player_name": outcome.PlayerName,
 		"delivered":   outcome.DeliveredVia,
 	})
-	if outcome.GeneratedPassword != "" && (event.Conversation.Kind == "private" || outcome.DeliveryMode == "reply") {
+	if outcome.GeneratedPassword != "" && event.Conversation.Kind == "private" {
 		hint := "请尽快登录游戏修改密码，切勿泄露给他人。"
 		if outcome.RequireForceChange {
 			hint = "下次登录游戏时将被要求强制修改密码。"

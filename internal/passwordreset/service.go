@@ -58,7 +58,8 @@ type Dependencies struct {
 	ExecuteBridgeChange func(ctx context.Context, nodeID string, req bridge.PasswordChangeRequest) (bridge.PasswordOperationResult, error)
 	ExecuteCommand      func(ctx context.Context, nodeID string, cmd string, actorID string) error
 	SendPrivateMessage  func(ctx context.Context, actor adapter.Identity, text string) error
-	ResolveTargetNode   func(networkID, preferredNodeID string, preferBridge bool) (nodeID string, supportsBridge bool, err error)
+	ResolveTargetNode    func(networkID, preferredNodeID string, preferBridge bool) (nodeID string, supportsBridge bool, err error)
+	ResolveTargetNodeFor func(ctx context.Context, networkID, preferredNodeID, playerName string, isChange, preferBridge bool) (nodeID string, supportsBridge bool, err error)
 }
 
 // PlayerEmail represents a persisted player recovery email mapping.
@@ -555,7 +556,7 @@ func (s *Service) executePasswordOperation(ctx context.Context, cfg Settings, pa
 	if preferredNode == "" {
 		preferredNode = strings.TrimSpace(cfg.TargetNodeID)
 	}
-	nodeID, actualExecMode, err := s.resolveExecutionPlan(cfg, execMode, preferredNode, params.networkID, params.isChange)
+	nodeID, actualExecMode, err := s.resolveExecutionPlan(ctx, cfg, execMode, preferredNode, params.networkID, params.player.Name, params.isChange)
 	if err != nil {
 		s.writeAuditRecord(ctx, params, recordID, nodeID, "failed", faultCode(err), safeAuditError(err), startedAt)
 		return ResetOutcome{}, err
@@ -588,12 +589,30 @@ func (s *Service) executePasswordOperation(ctx context.Context, cfg Settings, pa
 		s.writeAuditRecord(ctx, params, recordID, nodeID, "failed", faultCode(deliveryErr), safeAuditError(deliveryErr), startedAt)
 		return ResetOutcome{}, deliveryErr
 	}
+	if !params.isChange && actualExecMode == "bridge" && params.requireForceChange && !bridgeRes.ForceChangeApplied {
+		warnings = append(warnings, "子服登录插件未应用下次强制改密标记（密码已更新），请提醒玩家登录后及时修改")
+	}
 
 	opVerb := "重置"
 	if params.isChange {
 		opVerb = "修改"
 	}
 	auditSummary := fmt.Sprintf("密码%s成功（执行方式: %s，投递方式: %s）", opVerb, actualExecMode, strings.Join(deliveredVia, ","))
+	if actualExecMode == "bridge" {
+		pluginLabel := strings.TrimSpace(bridgeRes.Plugin)
+		if pluginLabel == "" {
+			pluginLabel = "未知插件"
+		}
+		if !params.isChange && params.requireForceChange {
+			forceLabel := "否"
+			if bridgeRes.ForceChangeApplied {
+				forceLabel = "是"
+			}
+			auditSummary = fmt.Sprintf("密码%s成功（执行方式: bridge，插件: %s，强制改密已生效: %s，投递方式: %s）", opVerb, pluginLabel, forceLabel, strings.Join(deliveredVia, ","))
+		} else {
+			auditSummary = fmt.Sprintf("密码%s成功（执行方式: bridge，插件: %s，投递方式: %s）", opVerb, pluginLabel, strings.Join(deliveredVia, ","))
+		}
+	}
 	if err := s.writeAuditRecordErr(ctx, params, recordID, nodeID, "success", "", auditSummary, startedAt); err != nil {
 		return ResetOutcome{}, err
 	}
@@ -730,7 +749,7 @@ func (s *Service) checkDBCooldown(ctx context.Context, params operationParams, c
 	return nil
 }
 
-func (s *Service) resolveExecutionPlan(cfg Settings, execMode, preferredNode, networkID string, isChange bool) (nodeID string, actualMode string, err error) {
+func (s *Service) resolveExecutionPlan(ctx context.Context, cfg Settings, execMode, preferredNode, networkID, playerName string, isChange bool) (nodeID string, actualMode string, err error) {
 	hasBridgeFn := s.deps.ExecuteBridgeReset != nil
 	if isChange {
 		hasBridgeFn = s.deps.ExecuteBridgeChange != nil
@@ -739,7 +758,15 @@ func (s *Service) resolveExecutionPlan(cfg Settings, execMode, preferredNode, ne
 
 	preferBridge := execMode == "bridge" || execMode == "auto"
 	var supportsBridge bool
-	if s.deps.ResolveTargetNode != nil {
+	if s.deps.ResolveTargetNodeFor != nil {
+		nodeID, supportsBridge, err = s.deps.ResolveTargetNodeFor(ctx, networkID, preferredNode, playerName, isChange, preferBridge)
+		if err != nil {
+			return preferredNode, "", err
+		}
+		if strings.TrimSpace(nodeID) == "" {
+			return preferredNode, "", fault.New("NO_TARGET_NODE", "未解析到可用的目标游戏节点")
+		}
+	} else if s.deps.ResolveTargetNode != nil {
 		nodeID, supportsBridge, err = s.deps.ResolveTargetNode(networkID, preferredNode, preferBridge)
 		if err != nil {
 			return preferredNode, "", err
@@ -804,6 +831,9 @@ func (s *Service) runExecution(ctx context.Context, cfg Settings, actualMode, no
 		}
 		if !res.Accepted {
 			msg := strings.TrimSpace(res.Message)
+			if params.targetPassword != "" && strings.Contains(msg, params.targetPassword) {
+				msg = strings.ReplaceAll(msg, params.targetPassword, "[redacted]")
+			}
 			if msg == "" {
 				msg = "游戏端拒绝执行密码操作"
 			}
@@ -1021,7 +1051,7 @@ func normalizeDeliveryMode(override, configured string) (string, error) {
 func normalizeExecutionMode(raw string) (string, error) {
 	mode := strings.ToLower(strings.TrimSpace(raw))
 	if mode == "" {
-		mode = "auto"
+		mode = "bridge"
 	}
 	switch mode {
 	case "auto", "bridge", "command":

@@ -1467,4 +1467,141 @@ func TestBotPasswordResetChangeAndSetEmail(t *testing.T) {
 	if !strings.Contains(groupReject.Message.PlainText(), "私聊") {
 		t.Fatalf("expected group changepassword warning, got %q", groupReject.Message.PlainText())
 	}
+
+	// 4. Group /resetpassword must NOT leak plaintext when configured delivery_mode is "reply".
+	prReply := h.engine.CurrentConfig().PasswordReset
+	prReply.DeliveryMode = "reply"
+	nextCfg := h.engine.CurrentConfig()
+	nextCfg.PasswordReset = prReply
+	nextState := *h.engine.configCache.Load()
+	nextState.cfg = nextCfg
+	h.engine.configCache.Store(&nextState)
+	if live, _, err := ResolvePasswordResetSettings(h.engine.Dir, prReply); err == nil {
+		h.engine.PasswordReset.UpdateSettings(live)
+	}
+	h.engine.handleBot(context.Background(), adapter.Event{
+		ConnectionID: route.ConnectionID,
+		ID:           "msg-reset-group-reply",
+		MessageID:    "m-rgr1",
+		Type:         "message",
+		Conversation: route.Conversation,
+		Sender:       adapter.Actor{Identity: owner, DisplayName: "AliceQQ"},
+		Message:      adapter.Text("/resetpassword"),
+		OccurredAt:   time.Now().UTC(),
+	})
+	replyBlocked := bot.waitSent(t)
+	if !strings.Contains(replyBlocked.Message.PlainText(), "私聊") {
+		t.Fatalf("expected group /resetpassword with reply mode to be blocked, got %q", replyBlocked.Message.PlainText())
+	}
+}
+
+func TestResolvePasswordResetNodeForPrefersSubserverAndExactCapability(t *testing.T) {
+	proxyTok := strings.Repeat("p", 32)
+	resetOnlyTok := strings.Repeat("r", 32)
+	changeCapTok := strings.Repeat("c", 32)
+
+	h := newTestEngineHarness(t, func(dir string, cfg *config.Config) {
+		pRef := writeBootstrapSecret(t, dir, "a-proxy.token", proxyTok)
+		rRef := writeBootstrapSecret(t, dir, "b-reset.token", resetOnlyTok)
+		cRef := writeBootstrapSecret(t, dir, "c-change.token", changeCapTok)
+		cfg.Nodes = []config.Node{
+			{
+				ID: "a-proxy", NetworkID: "main", ServerID: "proxy", Token: pRef,
+				IdentityMode: "offline", SessionAuthority: true,
+				Actions: []string{"password.reset", "password.change", "command.execute"},
+			},
+			{
+				ID: "b-reset", NetworkID: "main", ServerID: "lobby", Token: rRef,
+				IdentityMode: "offline", SessionAuthority: false,
+				Actions: []string{"password.reset", "command.execute"},
+			},
+			{
+				ID: "c-change", NetworkID: "main", ServerID: "survival", Token: cRef,
+				IdentityMode: "offline", SessionAuthority: false,
+				Actions: []string{"password.reset", "password.change", "command.execute"},
+			},
+		}
+		cfg.PasswordReset = config.PasswordResetConfig{
+			Enabled:       true,
+			DeliveryMode:  "admin",
+			ExecutionMode: "bridge",
+		}
+	})
+
+	connectWithPlatform := func(node config.Node, token, platform string, caps []string) {
+		t.Helper()
+		evCh := subscribeBootstrapEvents(t, h.engine.Events)
+		srv := httptest.NewServer(h.engine.Hub)
+		t.Cleanup(srv.Close)
+		wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		hdr := http.Header{
+			"X-SBU-Client":  {"sbu-test"},
+			"X-SBU-Node-ID": {node.ID},
+			"Authorization": {"Bearer " + token},
+		}
+		conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: hdr})
+		if err != nil {
+			t.Fatalf("dial %s: %v", node.ID, err)
+		}
+		t.Cleanup(func() { _ = conn.CloseNow() })
+		helloPayload, _ := json.Marshal(bridge.Hello{
+			ProtocolVersion:  bridge.Version,
+			AdapterVersion:   "1.0.0",
+			NodeID:           node.ID,
+			NetworkID:        node.NetworkID,
+			ServerID:         node.ServerID,
+			Platform:         platform,
+			MinecraftVersion: "1.21.4",
+			BootID:           "boot-" + node.ID,
+			Capabilities:     caps,
+		})
+		env, _ := json.Marshal(bridge.Envelope{
+			ProtocolVersion: bridge.Version,
+			SBU:             "sbu-bridge-v1",
+			Kind:            "control",
+			Type:            "hello",
+			MessageID:       securefs.ID(),
+			NodeID:          node.ID,
+			BootID:          "boot-" + node.ID,
+			Sequence:        0,
+			OccurredAt:      time.Now().UTC(),
+			Payload:         helloPayload,
+		})
+		if err := conn.Write(ctx, websocket.MessageText, env); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := conn.Read(ctx); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.After(3 * time.Second)
+		for {
+			select {
+			case ev := <-evCh:
+				if ev.Type == "node.connected" {
+					return
+				}
+			case <-deadline:
+				t.Fatalf("timed out waiting for node.connected for %s", node.ID)
+			}
+		}
+	}
+
+	nodes := h.engine.CurrentConfig().Nodes
+	connectWithPlatform(nodes[0], proxyTok, "velocity", []string{"password.reset", "password.change", "command.execute"})
+	connectWithPlatform(nodes[1], resetOnlyTok, "paper", []string{"password.reset", "command.execute"})
+	connectWithPlatform(nodes[2], changeCapTok, "paper", []string{"password.reset", "password.change", "command.execute"})
+
+	// Reset must skip velocity proxy "a-proxy" and prefer backend sub-server "b-reset".
+	gotResetNode, supportsBridge, err := h.engine.resolvePasswordResetNodeFor(context.Background(), "main", "", "Nobody", false, true)
+	if err != nil || !supportsBridge || gotResetNode != "b-reset" {
+		t.Fatalf("reset resolved (%q, %v, %v), want (\"b-reset\", true, nil)", gotResetNode, supportsBridge, err)
+	}
+
+	// Change must skip both velocity proxy "a-proxy" and reset-only "b-reset", selecting "c-change".
+	gotChangeNode, supportsBridge, err := h.engine.resolvePasswordResetNodeFor(context.Background(), "main", "", "Nobody", true, true)
+	if err != nil || !supportsBridge || gotChangeNode != "c-change" {
+		t.Fatalf("change resolved (%q, %v, %v), want (\"c-change\", true, nil)", gotChangeNode, supportsBridge, err)
+	}
 }

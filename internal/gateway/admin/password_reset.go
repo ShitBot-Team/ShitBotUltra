@@ -78,6 +78,11 @@ func (h *Handler) triggerPasswordReset(w http.ResponseWriter, r *http.Request) {
 			actor = *record.Owner
 		}
 	}
+	if player.UUID == "" && h.engine.Players != nil {
+		if profile, pErr := h.engine.Players.Get(r.Context(), body.NetworkID, playerName); pErr == nil && profile.Player.UUID != "" {
+			player = profile.Player
+		}
+	}
 
 	h.syncLivePasswordResetSettings()
 

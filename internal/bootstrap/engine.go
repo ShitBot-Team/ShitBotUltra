@@ -179,8 +179,8 @@ func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, d
 			_, err := e.Hub.Request(ctx, nodeID, "command.execute", bridge.Command{Command: cmd, ActorID: actorID})
 			return err
 		},
-		SendPrivateMessage: e.sendPrivateMessage,
-		ResolveTargetNode:  e.resolvePasswordResetNode,
+		SendPrivateMessage:   e.sendPrivateMessage,
+		ResolveTargetNodeFor: e.resolvePasswordResetNodeFor,
 	})
 	e.Hub = minecraft.New(ctx, db, cfg.Nodes, tokens, e)
 	browserPath := cfg.Rendering.BrowserPath
@@ -517,14 +517,26 @@ func ResolvePasswordResetSettings(dir string, cfg config.PasswordResetConfig) (p
 	}, smtpPass, nil
 }
 
-func (e *Engine) resolvePasswordResetNode(networkID, preferredNodeID string, preferBridge bool) (string, bool, error) {
+func isProxyPlatform(platform string) bool {
+	switch strings.ToLower(strings.TrimSpace(platform)) {
+	case "velocity", "bungee", "bungeecord", "waterfall", "proxy":
+		return true
+	default:
+		return false
+	}
+}
+
+func (e *Engine) resolvePasswordResetNodeFor(ctx context.Context, networkID, preferredNodeID, playerName string, isChange, preferBridge bool) (string, bool, error) {
 	statuses := e.Hub.Status()
+	requiredAction := "password.reset"
+	if isChange {
+		requiredAction = "password.change"
+	}
 	hasAction := func(list []string, target string) bool {
 		return slices.Contains(list, target)
 	}
 	supportsBridgeOp := func(s minecraft.NodeStatus) bool {
-		return (hasAction(s.AllowedActions, "password.reset") && hasAction(s.Capabilities, "password.reset")) ||
-			(hasAction(s.AllowedActions, "password.change") && hasAction(s.Capabilities, "password.change"))
+		return hasAction(s.AllowedActions, requiredAction) && hasAction(s.Capabilities, requiredAction)
 	}
 	supportsCmd := func(s minecraft.NodeStatus) bool {
 		return hasAction(s.AllowedActions, "command.execute") && hasAction(s.Capabilities, "command.execute")
@@ -545,7 +557,21 @@ func (e *Engine) resolvePasswordResetNode(networkID, preferredNodeID string, pre
 		return "", false, fault.New("NOT_FOUND", "指定的目标游戏节点不存在")
 	}
 
-	var cmdCandidate string
+	// Prefer the sub-server node where the player is currently online so online
+	// auth plugins (e.g. AuthMe forceLogout) act on the live session directly.
+	if e.Players != nil && strings.TrimSpace(playerName) != "" {
+		if profile, err := e.Players.Get(ctx, networkID, playerName); err == nil && profile.Online && profile.NodeID != "" {
+			for _, s := range statuses {
+				if s.ID == profile.NodeID && s.NetworkID == networkID && s.Connected && supportsBridgeOp(s) {
+					return s.ID, true, nil
+				}
+			}
+		}
+	}
+
+	var proxyBridgeCandidate string
+	var subserverCmdCandidate string
+	var proxyCmdCandidate string
 	var anyOnline string
 	for _, s := range statuses {
 		if s.NetworkID != networkID || !s.Connected {
@@ -554,18 +580,31 @@ func (e *Engine) resolvePasswordResetNode(networkID, preferredNodeID string, pre
 		if anyOnline == "" {
 			anyOnline = s.ID
 		}
+		isProxy := isProxyPlatform(s.Platform)
 		if supportsBridgeOp(s) {
-			return s.ID, true, nil
+			if !isProxy {
+				return s.ID, true, nil
+			}
+			if proxyBridgeCandidate == "" {
+				proxyBridgeCandidate = s.ID
+			}
 		}
-		if cmdCandidate == "" && supportsCmd(s) {
-			cmdCandidate = s.ID
+		if supportsCmd(s) {
+			if !isProxy && subserverCmdCandidate == "" {
+				subserverCmdCandidate = s.ID
+			} else if isProxy && proxyCmdCandidate == "" {
+				proxyCmdCandidate = s.ID
+			}
 		}
 	}
-	if cmdCandidate != "" {
-		return cmdCandidate, false, nil
+	if proxyBridgeCandidate != "" {
+		return proxyBridgeCandidate, true, nil
 	}
-	if anyOnline != "" && !preferBridge {
-		return anyOnline, false, nil
+	if subserverCmdCandidate != "" {
+		return subserverCmdCandidate, false, nil
+	}
+	if proxyCmdCandidate != "" {
+		return proxyCmdCandidate, false, nil
 	}
 	if anyOnline != "" {
 		return anyOnline, false, nil

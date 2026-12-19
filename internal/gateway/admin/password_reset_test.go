@@ -274,3 +274,137 @@ func TestAdminPasswordResetEndpointsAndSMTP(t *testing.T) {
 		t.Fatalf("audit endpoint unexpected or leaked password: %d %s", recAudit.Code, recAudit.Body.String())
 	}
 }
+
+func TestAdminPasswordResetResolvesUnboundOnlinePlayerUUID(t *testing.T) {
+	var nodeTok string
+	var nodeCfg config.Node
+	const steveUUID = "12345678-1234-5678-1234-567812345678"
+	env := newAdminTestEnv(t, func(dir string, cfg *config.Config) {
+		nodeTok = strings.Repeat("u", 32)
+		if err := securefs.AtomicWrite(dir+"/secrets/online.token", []byte(nodeTok+"\n")); err != nil {
+			t.Fatal(err)
+		}
+		nodeCfg = config.Node{
+			ID:               "survival-online",
+			NetworkID:        "main",
+			ServerID:         "survival",
+			Token:            "file:online.token",
+			IdentityMode:     "online",
+			SessionAuthority: true,
+			Actions:          []string{"password.reset"},
+		}
+		cfg.Nodes = []config.Node{nodeCfg}
+		cfg.PasswordReset = config.PasswordResetConfig{
+			Enabled:       true,
+			DeliveryMode:  "admin",
+			ExecutionMode: "bridge",
+		}
+	})
+
+	// Seed player_stats with Steve's UUID without creating a binding record.
+	nowMs := time.Now().UnixMilli()
+	if _, err := env.engine.DB.ExecContext(context.Background(),
+		`INSERT INTO player_stats(network_id, player_name, player_uuid, identity_mode, total_seconds, session_started_at, last_seen_at, node_id, boot_id)
+		 VALUES(?,?,?,?,0,?,?,?,?)`,
+		"main", "Steve", steveUUID, "online", nowMs, nowMs, nodeCfg.ID, "boot-online"); err != nil {
+		t.Fatal(err)
+	}
+
+	hubSrv := httptest.NewServer(env.engine.Hub)
+	defer hubSrv.Close()
+	wsURL := "ws" + strings.TrimPrefix(hubSrv.URL, "http")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{
+			"X-SBU-Client":  {"sbu-test"},
+			"X-SBU-Node-ID": {nodeCfg.ID},
+			"Authorization": {"Bearer " + nodeTok},
+		},
+	})
+	if err != nil {
+		t.Fatalf("hub dial: %v", err)
+	}
+	defer conn.CloseNow()
+
+	helloPayload, _ := json.Marshal(bridge.Hello{
+		ProtocolVersion:  bridge.Version,
+		AdapterVersion:   "1.0.0",
+		NodeID:           nodeCfg.ID,
+		NetworkID:        nodeCfg.NetworkID,
+		ServerID:         nodeCfg.ServerID,
+		Platform:         "paper",
+		MinecraftVersion: "1.21.4",
+		BootID:           "boot-online",
+		Capabilities:     []string{"password.reset"},
+	})
+	helloEnv, _ := json.Marshal(bridge.Envelope{
+		ProtocolVersion: bridge.Version,
+		SBU:             "sbu-bridge-v1",
+		Kind:            "control",
+		Type:            "hello",
+		MessageID:       securefs.ID(),
+		NodeID:          nodeCfg.ID,
+		BootID:          "boot-online",
+		Sequence:        0,
+		OccurredAt:      time.Now().UTC(),
+		Payload:         helloPayload,
+	})
+	if err := conn.Write(ctx, websocket.MessageText, helloEnv); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := conn.Read(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	gotUUID := make(chan string, 1)
+	go func() {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			return
+		}
+		var reqEnv bridge.Envelope
+		if json.Unmarshal(data, &reqEnv) != nil || reqEnv.Kind != "request" {
+			return
+		}
+		var req bridge.PasswordResetRequest
+		_ = json.Unmarshal(reqEnv.Payload, &req)
+		gotUUID <- req.Player.UUID
+		rawRes, _ := json.Marshal(bridge.PasswordOperationResult{
+			Player:   req.Player,
+			Accepted: true,
+			Plugin:   "AuthMe",
+		})
+		respEnv, _ := json.Marshal(bridge.Envelope{
+			ProtocolVersion: bridge.Version,
+			SBU:             "sbu-bridge-v1",
+			Kind:            "response",
+			Type:            reqEnv.Type,
+			MessageID:       securefs.ID(),
+			RequestID:       reqEnv.RequestID,
+			NodeID:          nodeCfg.ID,
+			BootID:          "boot-online",
+			Sequence:        1,
+			OccurredAt:      time.Now().UTC(),
+			Payload:         rawRes,
+		})
+		_ = conn.Write(ctx, websocket.MessageText, respEnv)
+	}()
+
+	rec := doAdminJSON(t, env.handler, http.MethodPost, "/api/v1/password-resets", config.DefaultAdminToken, "", map[string]any{
+		"network_id":    "main",
+		"player_name":   "Steve",
+		"delivery_mode": "admin",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for unbound online player reset, got %d: %s", rec.Code, rec.Body.String())
+	}
+	select {
+	case u := <-gotUUID:
+		if u != steveUUID {
+			t.Fatalf("forwarded player UUID = %q, want %q", u, steveUUID)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for forwarded password.reset request")
+	}
+}

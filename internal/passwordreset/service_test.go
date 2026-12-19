@@ -998,3 +998,68 @@ func TestChangePasswordAndDisabledAndBridgeReject(t *testing.T) {
 		t.Fatalf("expected DISABLED error, got %v", err)
 	}
 }
+
+func TestDefaultBridgeModeForceChangeWarningAndRejectRedaction(t *testing.T) {
+	ctx := context.Background()
+	db := openTestSQLite(t)
+
+	var seenNode string
+	var seenIsChange bool
+	rejectEcho := false
+	svc := New(Dependencies{
+		DB: db,
+		Settings: Settings{
+			Enabled:            true,
+			DeliveryMode:       "admin",
+			ExecutionMode:      "", // defaults to "bridge"
+			RequireForceChange: true,
+			TargetNodeID:       "paper-1",
+		},
+		ResolveTargetNodeFor: func(ctx context.Context, networkID, preferredNodeID, playerName string, isChange, preferBridge bool) (string, bool, error) {
+			seenNode = preferredNodeID
+			seenIsChange = isChange
+			if !preferBridge {
+				return "", false, errors.New("expected preferBridge=true for default execution mode")
+			}
+			return preferredNodeID, true, nil
+		},
+		ExecuteBridgeReset: func(ctx context.Context, nodeID string, req bridge.PasswordResetRequest) (bridge.PasswordOperationResult, error) {
+			if rejectEcho {
+				return bridge.PasswordOperationResult{Accepted: false, Plugin: "AuthMe", Message: "bad pw " + req.TemporaryPassword}, nil
+			}
+			return bridge.PasswordOperationResult{Accepted: true, Plugin: "AuthMe", ForceChangeApplied: false}, nil
+		},
+	})
+
+	out, err := svc.ResetPassword(ctx, ResetInput{
+		NetworkID:      "net1",
+		Player:         bridge.Player{Name: "OfflinePlayer", IdentityMode: "offline"},
+		AdminInitiated: true,
+	})
+	if err != nil {
+		t.Fatalf("expected default bridge reset to succeed, got %v", err)
+	}
+	if out.ExecutionMode != "bridge" || seenNode != "paper-1" || seenIsChange {
+		t.Fatalf("unexpected resolution: out=%+v seenNode=%q seenIsChange=%v", out, seenNode, seenIsChange)
+	}
+	if out.ForceChangeApplied || len(out.Warnings) == 0 {
+		t.Fatalf("expected warning when force_change_applied is false, got %+v", out)
+	}
+	recs, err := svc.ListRecords(ctx, "net1", "OfflinePlayer", 5, 0)
+	if err != nil || len(recs) != 1 || !strings.Contains(recs[0].Message, "AuthMe") || !strings.Contains(recs[0].Message, "强制改密已生效: 否") {
+		t.Fatalf("expected plugin and force_change status in audit summary, got recs=%+v err=%v", recs, err)
+	}
+
+	rejectEcho = true
+	_, err = svc.ResetPassword(ctx, ResetInput{
+		NetworkID:      "net1",
+		Player:         bridge.Player{Name: "RejectPlayer", IdentityMode: "offline"},
+		AdminInitiated: true,
+	})
+	if !fault.Is(err, "BRIDGE_REJECTED") {
+		t.Fatalf("expected BRIDGE_REJECTED, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "[redacted]") {
+		t.Fatalf("expected rejected password message to redact temporary password, got %q", err.Error())
+	}
+}
