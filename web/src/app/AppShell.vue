@@ -6,6 +6,7 @@ import UiBadge from '@/components/UiBadge.vue';
 import UiField from '@/components/UiField.vue';
 import UiModal from '@/components/UiModal.vue';
 import WhatsChangedModal from '@/components/WhatsChangedModal.vue';
+import WsDisconnectModal from '@/components/WsDisconnectModal.vue';
 import { useTheme } from '@/composables/useTheme';
 import { findRoute, groups, routes, type RouteDef } from './routes';
 import type { AppContext, ReleaseNoteEntry } from '@/types/api';
@@ -118,6 +119,36 @@ const searchResults = computed(() => {
     );
 });
 
+const wsPillClass = computed(() => {
+  const phase = ctx.state.ws.phase;
+  if (phase === 'connected') return 'connected';
+  if (phase === 'connecting') return 'connecting';
+  if (phase === 'reconnecting') return 'reconnecting';
+  return 'disconnected';
+});
+
+const wsPillLabel = computed(() => {
+  const ws = ctx.state.ws;
+  if (ws.phase === 'connected') return 'WS 已连接';
+  if (ws.phase === 'reconnecting') return `WS 重连中 · ${ws.nextRetrySeconds}s`;
+  if (ws.phase === 'connecting') return 'WS 连接中';
+  return 'WS 已断开';
+});
+
+const wsPillTitle = computed(() =>
+  ctx.state.ws.phase === 'connected'
+    ? 'WebSocket 实时通道已连接，点击查看事件记录'
+    : 'WebSocket 实时通道未连接，点击打开重连面板'
+);
+
+function onWsPillClick() {
+  if (ctx.state.ws.phase === 'connected') {
+    navigate('events');
+  } else {
+    ctx.openWsModal();
+  }
+}
+
 const currentGroupLabel = computed(
   () => groupLabelMap.get(state.route.group) || '控制台'
 );
@@ -174,6 +205,7 @@ function closeMenu() {
 }
 
 async function openSearch() {
+  if (ctx.state.wsModalOpen || (ctx.state.publicListener && ctx.state.mustChangeToken)) return;
   state.tasksOpen = false;
   state.appearanceOpen = false;
   state.search = '';
@@ -211,6 +243,13 @@ watch(
   () => state.search,
   () => {
     state.searchIndex = 0;
+  }
+);
+
+watch(
+  () => ctx.state.wsModalOpen,
+  open => {
+    if (open) state.searchOpen = false;
   }
 );
 
@@ -604,9 +643,14 @@ function copyChangedToken() {
             <AppIcon :name="ctx.state.publicListener ? 'globe' : 'lock'" :size="13" />
             <span>{{ ctx.state.publicListener ? '远程监听' : '仅本机' }}</span>
           </button>
-          <UiBadge :tone="ctx.state.streamState === '已连接' ? 'success' : 'warning'">
-            {{ ctx.state.streamState === '已连接' ? '事件流已连接' : ctx.state.streamState }}
-          </UiBadge>
+          <button
+            type="button"
+            :class="['topbar-ws-pill', wsPillClass]"
+            :title="wsPillTitle"
+            @click="onWsPillClick"
+          >
+            {{ wsPillLabel }}
+          </button>
 
           <div class="topbar-task-wrap">
             <button
@@ -861,8 +905,14 @@ function copyChangedToken() {
       @close="state.whatsChangedOpen = false"
     />
 
+    <WsDisconnectModal
+      v-if="ctx.state.wsModalOpen && !(ctx.state.publicListener && ctx.state.mustChangeToken)"
+      :context="ctx"
+      @logout="logout"
+    />
+
     <UiModal
-      v-if="state.searchOpen && !(ctx.state.publicListener && ctx.state.mustChangeToken)"
+      v-if="state.searchOpen && !ctx.state.wsModalOpen && !(ctx.state.publicListener && ctx.state.mustChangeToken)"
       title="快速跳转功能"
       subtitle="输入页面名称、功能说明或标识，使用 ↑↓ 选择、Enter 打开"
       size="sm"

@@ -128,7 +128,7 @@ const eventNames: Record<string, string> = {
   'password.reset': '玩家密码重置',
   'admin_token.changed': '管理 Token 已更新',
   connections: '连接状态已更新',
-  reset: '事件流已重新同步',
+  reset: 'WebSocket 实时通道已重新同步',
 };
 
 const summary = ref<Dashboard | null>(null);

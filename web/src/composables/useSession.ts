@@ -1,7 +1,7 @@
 import { reactive } from 'vue';
 import { ApiError, onUnauthorized, request, sessionGeneration, setToken } from '@/api/client';
 import { coreAPI } from '@/api/core';
-import { stream } from '@/api/events';
+import { stream, type StreamHandle } from '@/api/events';
 import type {
   AppContext,
   BrowserState,
@@ -12,12 +12,25 @@ import type {
   SettingsDocument,
   UpdateState,
   WebUIState,
+  WsConnectionState,
 } from '@/types/api';
 
 export function isLoopbackHost(): boolean {
   if (typeof window === 'undefined') return false;
   const host = window.location.hostname.toLowerCase();
   return host === 'localhost' || /^127\./.test(host) || host === '[::1]' || host === '::1';
+}
+
+function initialWsState(): WsConnectionState {
+  return {
+    phase: 'idle',
+    attempt: 0,
+    nextRetrySeconds: 0,
+    reason: '',
+    everConnected: false,
+    lastConnectedAt: '',
+    lastDisconnectedAt: '',
+  };
 }
 
 function initial(autoConnecting = false): SessionState {
@@ -51,6 +64,9 @@ function initial(autoConnecting = false): SessionState {
     },
     events: [],
     streamState: '未连接',
+    ws: initialWsState(),
+    wsModalOpen: false,
+    wsModalDismissed: false,
     restartRequired: false,
     configVersion: 0,
     configurationError: '',
@@ -60,7 +76,7 @@ function initial(autoConnecting = false): SessionState {
 
 export function createSession(): AppContext {
   const state = reactive<SessionState>(initial(isLoopbackHost()));
-  let stopStream: () => void = () => {};
+  let streamHandle: StreamHandle = { stop: () => {}, reconnectNow: () => {} };
   let hooks: PageHooks | null = null;
   let navigateFn: (id: string, fromHash?: boolean) => Promise<void> | void = () => {};
   let summaryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -169,7 +185,8 @@ export function createSession(): AppContext {
   }
 
   function logout() {
-    stopStream();
+    streamHandle.stop();
+    streamHandle = { stop: () => {}, reconnectNow: () => {} };
     cancelConnectionRefresh();
     refreshVersion++;
     runtimeRefreshVersion++;
@@ -181,9 +198,11 @@ export function createSession(): AppContext {
   onUnauthorized(logout);
 
   function startEventStream() {
-    stopStream();
-    stopStream = stream(
+    streamHandle.stop();
+    const epoch = sessionGeneration();
+    streamHandle = stream(
       event => {
+        if (epoch !== sessionGeneration()) return;
         state.events.unshift(event);
         state.events = state.events.slice(0, 100);
         if (event.type === 'connections') {
@@ -222,15 +241,35 @@ export function createSession(): AppContext {
           };
         }
         if (event.type === 'reset') {
-          const epoch = sessionGeneration();
           refresh().catch(() => {
             if (epoch === sessionGeneration()) state.streamState = '状态刷新失败，请手动刷新';
           });
         }
       },
-      value => {
-        state.streamState = value;
-        if (value === '已连接') scheduleConnections();
+      (label, wsState) => {
+        if (epoch !== sessionGeneration()) return;
+        const prevPhase = state.ws.phase;
+        const recovered = state.ws.everConnected && prevPhase !== 'connected';
+        state.streamState = label;
+        state.ws = { ...wsState };
+
+        if (wsState.phase === 'reconnecting' && state.authenticated) {
+          if (!state.wsModalDismissed) {
+            state.wsModalOpen = true;
+          }
+          return;
+        }
+        if (wsState.phase === 'connected') {
+          state.wsModalOpen = false;
+          state.wsModalDismissed = false;
+          if (recovered) {
+            refresh().catch(() => {});
+          }
+          return;
+        }
+        if (wsState.phase === 'unauthorized') {
+          logout();
+        }
       }
     );
   }
@@ -282,6 +321,8 @@ export function createSession(): AppContext {
   }
 
   async function applyAdminToken(newToken: string): Promise<void> {
+    streamHandle.stop();
+    streamHandle = { stop: () => {}, reconnectNow: () => {} };
     setToken(newToken.trim());
     state.tokenlessLocalhost = false;
     await refresh();
@@ -314,5 +355,17 @@ export function createSession(): AppContext {
       navigateFn = fn;
     },
     navigate: (id: string) => navigateFn(id),
+    reconnectNow() {
+      if (!state.authenticated) return;
+      streamHandle.reconnectNow();
+    },
+    openWsModal() {
+      state.wsModalDismissed = false;
+      state.wsModalOpen = true;
+    },
+    dismissWsModal() {
+      state.wsModalDismissed = true;
+      state.wsModalOpen = false;
+    },
   };
 }

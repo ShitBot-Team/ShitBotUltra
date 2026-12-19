@@ -352,6 +352,24 @@ export type CollectionRecord =
   | CommandConfig
   | TaskConfig;
 
+export type WsConnectionPhase =
+  | 'idle'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'disconnected'
+  | 'unauthorized';
+
+export interface WsConnectionState {
+  phase: WsConnectionPhase;
+  attempt: number;
+  nextRetrySeconds: number;
+  reason: string;
+  everConnected: boolean;
+  lastConnectedAt: string;
+  lastDisconnectedAt: string;
+}
+
 export interface SessionState {
   authenticated: boolean;
   tokenlessLocalhost: boolean;
@@ -369,6 +387,9 @@ export interface SessionState {
   updates: UpdateState;
   events: AppEvent[];
   streamState: string;
+  ws: WsConnectionState;
+  wsModalOpen: boolean;
+  wsModalDismissed: boolean;
   restartRequired: boolean;
   configVersion: number;
   configurationError: string;
@@ -483,4 +504,7 @@ export interface AppContext {
   refreshPage: () => Promise<unknown> | void;
   setNavigate: (fn: (id: string, fromHash?: boolean) => Promise<void> | void) => void;
   navigate: (id: string) => Promise<void> | void;
+  reconnectNow: () => void;
+  openWsModal: () => void;
+  dismissWsModal: () => void;
 }

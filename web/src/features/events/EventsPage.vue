@@ -83,7 +83,7 @@ function clearRecords() {
           {{ state.paused ? '已暂停显示' : '实时接收' }}
         </UiBadge>
         <p class="muted">
-          事件流：{{ context.state.streamState }} · 当前显示 {{ items.length }} 条
+          WebSocket 实时通道：{{ context.state.streamState }} · 当前显示 {{ items.length }} 条
         </p>
       </div>
 

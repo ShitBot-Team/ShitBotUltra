@@ -657,3 +657,17 @@ progress.progress::-moz-progress-bar { background: linear-gradient(90deg, var(--
 .quick-search-copy strong { font-size: 13px; font-weight: 600; color: var(--text); }
 .quick-search-copy small { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .quick-search-empty { padding: 24px 12px; margin: 0; text-align: center; }
+
+/* WebSocket Topbar Indicator & Disconnect Modal */
+.topbar-ws-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; min-height: 28px; font-size: 11px; font-weight: 550; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-raised); color: var(--muted); }
+.topbar-ws-pill::before { content: ''; width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: currentColor; }
+.topbar-ws-pill.connected { color: var(--success); background: var(--success-bg); border-color: var(--success-border); }
+.topbar-ws-pill.connecting { color: var(--warning); background: var(--warning-bg); border-color: var(--warning-border); }
+.topbar-ws-pill.reconnecting, .topbar-ws-pill.disconnected { color: var(--danger); background: var(--danger-bg); border-color: var(--danger-border); }
+.ws-status-card { display: grid; gap: 12px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); }
+.ws-status-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.ws-status-title { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--danger); }
+.ws-status-reason { margin: 0; font-size: 12px; color: var(--text); line-height: 1.7; overflow-wrap: anywhere; }
+.ws-status-meta { margin: 0; }
+.ws-modal-footer-split { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; width: 100%; }
+.ws-modal-footer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }

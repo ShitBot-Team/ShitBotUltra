@@ -38,6 +38,8 @@ export function onUnauthorized(callback: () => void): void {
 
 export const sessionGeneration = (): number => generation;
 
+export const hasToken = (): boolean => token.trim() !== '';
+
 function parseEtag(raw: string | null): string {
   if (!raw) return '';
   const trimmed = raw.trim();
@@ -152,57 +154,4 @@ export async function request<T = unknown>(path: string, options: RequestOptions
 export function scopedClient(signal?: AbortSignal) {
   return <T = unknown>(path: string, options: RequestOptions = {}): Promise<T> =>
     request<T>('/api/v1/' + path, { ...options, signal });
-}
-
-// Stream transport shares token cancellation and 401 handling with regular API
-// requests. It never puts a credential into EventSource URLs or browser storage.
-export async function eventResponse(
-  signal: AbortSignal,
-  lastID: string
-): Promise<{ response: Response; release: () => void }> {
-  const epoch = generation;
-  const controller = new AbortController();
-  const abort = () => controller.abort();
-  signal.addEventListener('abort', abort, { once: true });
-  if (signal.aborted) abort();
-  pending.add(controller);
-
-  const release = () => {
-    controller.abort();
-    pending.delete(controller);
-    signal.removeEventListener('abort', abort);
-  };
-
-  try {
-    const headers: Record<string, string> = {
-      'X-SBU-Client': 'sbu-webui',
-    };
-    if (token.trim() !== '') {
-      headers.Authorization = 'Bearer ' + token;
-    }
-    if (lastID) headers['Last-Event-ID'] = lastID;
-
-    const response = await fetch('/api/v1/events', {
-      headers,
-      credentials: 'omit',
-      cache: 'no-store',
-      redirect: 'error',
-      signal: controller.signal
-    });
-
-    if (epoch !== generation || controller.signal.aborted) {
-      throw new DOMException('会话已结束', 'AbortError');
-    }
-    if (response.status === 401) {
-      unauthorized();
-      throw new ApiError('管理凭据失效', 'UNAUTHORIZED', 401);
-    }
-    if (!response.ok || !response.body) {
-      throw new ApiError('事件连接不可用');
-    }
-    return { response, release };
-  } catch (error) {
-    release();
-    throw error;
-  }
 }
