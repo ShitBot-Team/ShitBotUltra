@@ -512,6 +512,78 @@ paths:
                     type: string
         default:
           $ref: '#/components/responses/Error'
+  /qq-official/bind-tasks:
+    post:
+      operationId: createQQOfficialBindTask
+      summary: Start a QQ Official QR one-click bind task
+      description: Initiates an official q.qq.com QR binding task. The AES-256 bind key remains strictly in Core memory.
+      responses:
+        '201':
+          description: Bind task created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QQOfficialBindTask'
+        default:
+          $ref: '#/components/responses/Error'
+  /qq-official/bind-tasks/{id}/poll:
+    post:
+      operationId: pollQQOfficialBindTask
+      summary: Poll a QQ Official QR bind task once
+      description: Polls q.qq.com once. On completion Core decrypts AppSecret, validates uniqueness against admin/node/bot secrets, writes an exclusive secret file, and returns only its file: reference (never plaintext AppSecret).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[a-f0-9]{32}$'
+      responses:
+        '200':
+          description: Current bind task status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QQOfficialBindPollResult'
+        default:
+          $ref: '#/components/responses/Error'
+  /qq-official/bind-tasks/{id}/qr.png:
+    get:
+      operationId: getQQOfficialBindTaskQR
+      summary: Render the QR code PNG for an active QQ Official bind task
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[a-f0-9]{32}$'
+      responses:
+        '200':
+          description: PNG QR code image
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        default:
+          $ref: '#/components/responses/Error'
+  /qq-official/bind-tasks/{id}:
+    delete:
+      operationId: deleteQQOfficialBindTask
+      summary: Cancel and discard a QQ Official QR bind task
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[a-f0-9]{32}$'
+      responses:
+        '204':
+          description: Bind task discarded
+        default:
+          $ref: '#/components/responses/Error'
   /bindings:
     get:
       operationId: listBindings
@@ -1793,7 +1865,6 @@ components:
         updated_at:
           type: string
           format: date-time
-          readOnly: true
     Document:
       type: object
       required:
@@ -3811,3 +3882,43 @@ components:
         updated_at:
           type: string
           format: date-time
+    QQOfficialBindTask:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - qrcode_url
+      - interval_seconds
+      - expires_at
+      properties:
+        id:
+          type: string
+        qrcode_url:
+          type: string
+        interval_seconds:
+          type: integer
+          minimum: 1
+        expires_at:
+          type: string
+          format: date-time
+    QQOfficialBindPollResult:
+      type: object
+      additionalProperties: false
+      required:
+      - status
+      properties:
+        status:
+          type: string
+          enum:
+          - pending
+          - created
+          - expired
+          - error
+        app_id:
+          type: string
+        secret_reference:
+          type: string
+        code:
+          type: string
+        message:
+          type: string

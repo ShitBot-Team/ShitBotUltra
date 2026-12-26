@@ -17,6 +17,7 @@ import (
 	"github.com/ShitBot-Team/ShitBotUltra/internal/bootstrap"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/config"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/fault"
+	"github.com/ShitBot-Team/ShitBotUltra/internal/qqbind"
 	"github.com/ShitBot-Team/ShitBotUltra/internal/securefs"
 )
 
@@ -32,12 +33,13 @@ type Handler struct {
 	status     func() any
 	hosts      []string
 	mux        *http.ServeMux
+	qqBind     *qqbind.Service
 	wsTicketMu sync.Mutex
 	wsTickets  map[string]wsTicket
 }
 
 func New(engine *bootstrap.Engine, status func() any, listenAddress string) *Handler {
-	h := &Handler{engine: engine, status: status, mux: http.NewServeMux(), hosts: append([]string{}, engine.CurrentConfig().HTTP.AllowedHosts...), wsTickets: map[string]wsTicket{}}
+	h := &Handler{engine: engine, status: status, mux: http.NewServeMux(), qqBind: qqbind.NewService(), hosts: append([]string{}, engine.CurrentConfig().HTTP.AllowedHosts...), wsTickets: map[string]wsTicket{}}
 	host, port, err := net.SplitHostPort(listenAddress)
 	if err == nil {
 		if portNum, portErr := strconv.Atoi(port); portErr == nil && portNum > 0 {
@@ -94,6 +96,7 @@ func New(engine *bootstrap.Engine, status func() any, listenAddress string) *Han
 	h.registerGroups()
 	h.registerNetwork()
 	h.registerPasswordReset()
+	h.registerQQBind()
 	return h
 }
 

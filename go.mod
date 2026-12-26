@@ -7,6 +7,7 @@ require (
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/gofrs/flock v0.12.1
 	github.com/lib/pq v1.12.3
+	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	golang.org/x/mod v0.38.0
 	golang.org/x/sys v0.31.0
 	gopkg.in/yaml.v3 v3.0.1

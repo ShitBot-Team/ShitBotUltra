@@ -46,6 +46,12 @@ The `ultra.inventory` template retains its accompanying license.
 
 ## Go and development dependencies
 
+### github.com/skip2/go-qrcode
+- Project: go-qrcode
+- Version: v0.0.0-20200617195104-da1b6568686e
+- Source: https://github.com/skip2/go-qrcode
+- License: MIT
+
 Go module versions and checksums are recorded in `go.mod` and `go.sum`.
 Optional frontend build dependencies are recorded in `web/package-lock.json`.
 Their upstream license terms apply. Chromium is selected by the administrator

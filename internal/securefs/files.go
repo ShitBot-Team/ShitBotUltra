@@ -62,6 +62,36 @@ func AtomicWrite(path string, data []byte) error {
 	return replace(tmp, path)
 }
 
+// WriteExclusive creates path only if it does not already exist, restricts its
+// permissions to the current user, writes data, and syncs it to disk.
+func WriteExclusive(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	removeOnErr := true
+	defer func() {
+		if removeOnErr {
+			_ = os.Remove(path)
+		}
+	}()
+	if err = restrict(path, false); err == nil {
+		_, err = f.Write(data)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	removeOnErr = false
+	return nil
+}
+
 // IsExecutableFile reports whether path exists as a regular file and is executable
 // under the host platform's permission model.
 func IsExecutableFile(path string) bool {
