@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { ref } from 'vue';
 import AppIcon, { type IconName } from '@/components/AppIcon.vue';
 import CollectionShell from '@/components/CollectionShell.vue';
+import QQOfficialQuickBind from '@/components/QQOfficialQuickBind.vue';
 import UiBadge from '@/components/UiBadge.vue';
 import UiCard from '@/components/UiCard.vue';
 import UiCheckbox from '@/components/UiCheckbox.vue';
@@ -149,6 +151,7 @@ function changeType(connection: AdapterRecord, type: string): void {
 function selectType(connection: AdapterRecord, type: string, persisted: boolean, clearError: () => void): void {
   if (persisted) return;
   changeType(connection, type);
+  if (type === 'qq.official') qqCreateMode.value = 'scan';
   clearError();
 }
 
@@ -184,6 +187,20 @@ function updateSecret(connection: AdapterRecord, value: string): void {
 function toggleGenerateSecret(connection: AdapterRecord): void {
   connection._generateSecret = !connection._generateSecret;
   connection._rawSecret = '';
+}
+
+const qqCreateMode = ref<'scan' | 'manual'>('scan');
+
+function applyQQBindResult(connection: AdapterRecord, payload: { appId: string; secretReference: string }, clearError: () => void): void {
+  connection.account_id = payload.appId;
+  connection.token = payload.secretReference;
+  connection._rawSecret = '';
+  connection._generateSecret = false;
+  connection.enabled = true;
+  if (!connection.id || connection.id.startsWith('connection-')) {
+    connection.id = `qq-${payload.appId.slice(-6)}`;
+  }
+  clearError();
 }
 
 function accountLabel(type: string): string {
@@ -396,6 +413,29 @@ function validateAdapters(connections: AdapterRecord[]): void {
             </span>
           </button>
         </div>
+      </div>
+
+      <div v-if="!persisted && draft.type === 'qq.official'" class="form-section">
+        <div class="group-tabs">
+          <button
+            type="button"
+            :class="['group-tab', qqCreateMode === 'scan' && 'active']"
+            @click="qqCreateMode = 'scan'"
+          >
+            扫码一键创建（推荐）
+          </button>
+          <button
+            type="button"
+            :class="['group-tab', qqCreateMode === 'manual' && 'active']"
+            @click="qqCreateMode = 'manual'"
+          >
+            手动填写
+          </button>
+        </div>
+        <QQOfficialQuickBind
+          v-if="qqCreateMode === 'scan'"
+          @bound="payload => applyQQBindResult(draft, payload, clearError)"
+        />
       </div>
 
       <div class="form-grid">

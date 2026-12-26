@@ -15,6 +15,8 @@ import type {
   NetworkAccessState,
   NetworkAccessUpdatePayload,
   NetworksResponse,
+  QQOfficialBindPollResult,
+  QQOfficialBindTask,
   RenderingRuntimeState,
   ServerGroupDetail,
   SMTPTestPayload,
@@ -79,5 +81,13 @@ export function coreAPI(signal?: AbortSignal) {
       const q = params.toString();
       return call<ChangelogResponse>('updates/changelog' + (q ? '?' + q : ''));
     },
+    createQQOfficialBindTask: () =>
+      call<QQOfficialBindTask>('qq-official/bind-tasks', { method: 'POST', body: {} }),
+    pollQQOfficialBindTask: (id: string) =>
+      call<QQOfficialBindPollResult>(`qq-official/bind-tasks/${esc(id)}/poll`, { method: 'POST', body: {} }),
+    getQQOfficialBindQR: (id: string) =>
+      call<Blob>(`qq-official/bind-tasks/${esc(id)}/qr.png`, { binary: true }),
+    deleteQQOfficialBindTask: (id: string) =>
+      call<null>(`qq-official/bind-tasks/${esc(id)}`, { method: 'DELETE' }),
   };
 }

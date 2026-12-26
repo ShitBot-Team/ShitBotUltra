@@ -203,8 +203,9 @@ export interface AppEvent<T = unknown> {
 }
 
 export interface SecretCreateResult {
-  name: string;
+  name?: string;
   reference: string;
+  value?: string;
 }
 
 export interface ConfigValidateResult {
@@ -494,6 +495,21 @@ export interface DatabaseTestResult {
   ok: boolean;
   driver: string;
   latency_ms: number;
+}
+
+export interface QQOfficialBindTask {
+  id: string;
+  qrcode_url: string;
+  interval_seconds: number;
+  expires_at: string;
+}
+
+export interface QQOfficialBindPollResult {
+  status: 'pending' | 'created' | 'expired' | 'error';
+  app_id?: string;
+  secret_reference?: string;
+  code?: string;
+  message?: string;
 }
 
 export interface AppContext {

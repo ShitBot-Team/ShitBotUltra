@@ -1,0 +1,1 @@
+import{E as e,X as t,b as n,d as r,h as i,s as a}from"./chunk-format-B1BKytnM.js";var o={class:`output`},s=n({__name:`UiPre`,props:{value:{}},setup(n){let s=n,c=r(()=>typeof s.value==`string`?s.value:a(s.value));return(n,r)=>(e(),i(`pre`,o,t(c.value),1))}});export{s as t};

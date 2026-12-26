@@ -616,3 +616,37 @@ progress.progress::-moz-progress-bar { background: linear-gradient(90deg, var(--
 .ws-status-meta { margin: 0; }
 .ws-modal-footer-split { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; width: 100%; }
 .ws-modal-footer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+/* Quick Start Wizard & QQ Official QR Quick-Bind */
+.topbar-quickstart-button { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; min-height: 30px; font-size: 12px; font-weight: 600; border: 1px solid var(--accent-border); border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.topbar-quickstart-button:hover:not(:disabled) { border-color: var(--accent); }
+.quickstart-welcome { display: grid; gap: 14px; }
+.quickstart-welcome p { margin: 0; line-height: 1.7; }
+.quickstart-highlights { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13px; color: var(--text); }
+.quickstart-body { display: grid; gap: 16px; }
+.quickstart-platform-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.quickstart-done { display: grid; gap: 16px; }
+.quickstart-token-card { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); }
+.quickstart-token-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.quickstart-kv-list { display: grid; gap: 8px; }
+.quickstart-kv-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.quickstart-kv-row > span { font-size: 12px; color: var(--muted); min-width: 148px; }
+.quickstart-kv-row > code { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: all; }
+.quickstart-token-highlight { border-color: var(--accent-border); }
+.qq-bind-panel { display: grid; gap: 14px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised); }
+.qq-bind-stage { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; }
+.qq-bind-qr-box { width: 176px; height: 176px; flex-shrink: 0; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 12px; background: #fff; overflow: hidden; }
+.qq-bind-qr-img { width: 176px; height: 176px; display: block; object-fit: contain; }
+.qq-bind-result { display: grid; place-items: center; gap: 6px; color: var(--quiet); }
+.qq-bind-result-ok { color: var(--success); }
+.qq-bind-info { flex: 1; min-width: 220px; display: grid; gap: 12px; }
+.qq-bind-status-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.qq-bind-credentials { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 12px; }
+.qq-bind-credentials > div { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.qq-bind-credentials span { color: var(--muted); min-width: 120px; }
+.qq-bind-checklist { padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 12px; line-height: 1.65; }
+.qq-bind-checklist ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; color: var(--muted); }
+@media (max-width: 720px) {
+  .quickstart-platform-grid { grid-template-columns: minmax(0, 1fr); }
+  .quickstart-kv-row > span { min-width: 0; width: 100%; }
+}

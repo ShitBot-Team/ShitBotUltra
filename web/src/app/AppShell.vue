@@ -2,16 +2,19 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, shallowRef, watch, type Component } from 'vue';
 import { coreAPI } from '@/api/core';
 import AppIcon from '@/components/AppIcon.vue';
+import QuickStartModal from '@/components/QuickStartModal.vue';
 import UiBadge from '@/components/UiBadge.vue';
 import UiField from '@/components/UiField.vue';
 import UiModal from '@/components/UiModal.vue';
 import WhatsChangedModal from '@/components/WhatsChangedModal.vue';
 import WsDisconnectModal from '@/components/WsDisconnectModal.vue';
+import { configurationAPI } from '@/features/config/api';
 import { useTheme } from '@/composables/useTheme';
 import { findRoute, groups, routes, type RouteDef } from './routes';
 import type { AppContext, ReleaseNoteEntry } from '@/types/api';
 
 const LAST_SEEN_VERSION_KEY = 'sbu.lastSeenCoreVersion';
+const QUICK_START_DISMISSED_KEY = 'sbu.quickStartDismissed';
 const SEMVER_PATTERN = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 const props = defineProps<{
@@ -47,6 +50,8 @@ const state = reactive<{
   whatsChangedRepo: string;
   whatsChangedItems: ReleaseNoteEntry[];
   whatsChangedFallback: string;
+  quickStartOpen: boolean;
+  quickStartMode: 'prompt' | 'wizard';
 }>({
   route: findRoute('overview')!,
   search: '',
@@ -70,6 +75,8 @@ const state = reactive<{
   whatsChangedRepo: '',
   whatsChangedItems: [],
   whatsChangedFallback: '',
+  quickStartOpen: false,
+  quickStartMode: 'prompt',
 });
 
 const page = shallowRef<Component | null>(null);
@@ -172,7 +179,7 @@ function browserPhaseLabel(phase?: string): string {
 
 async function openSearch(event?: MouseEvent) {
   if (state.searchOpen) return;
-  if (state.whatsChangedOpen || ctx.state.wsModalOpen || (ctx.state.publicListener && ctx.state.mustChangeToken)) return;
+  if (state.quickStartOpen || state.whatsChangedOpen || ctx.state.wsModalOpen || (ctx.state.publicListener && ctx.state.mustChangeToken)) return;
   searchTrigger = event?.currentTarget instanceof HTMLElement
     ? event.currentTarget
     : (document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -399,9 +406,38 @@ watch(
   { immediate: true }
 );
 
+function openQuickStart(mode: 'prompt' | 'wizard' = 'wizard') {
+  state.searchOpen = false;
+  state.tasksOpen = false;
+  state.appearanceOpen = false;
+  state.quickStartMode = mode;
+  state.quickStartOpen = true;
+}
+
+async function checkQuickStartOnLaunch() {
+  if (ctx.state.configurationError || (ctx.state.publicListener && ctx.state.mustChangeToken)) return;
+  let dismissed = false;
+  try {
+    dismissed = localStorage.getItem(QUICK_START_DISMISSED_KEY) === '1';
+  } catch {
+    /* ignore */
+  }
+  if (dismissed) return;
+  try {
+    const doc = await configurationAPI().settings();
+    if (disposed || state.quickStartOpen || ctx.state.configurationError) return;
+    if ((doc.config.nodes?.length || 0) === 0 && (doc.config.connections?.length || 0) === 0) {
+      openQuickStart('prompt');
+    }
+  } catch {
+    /* ignore transient startup check errors */
+  }
+}
+
 onMounted(() => {
   ctx.setNavigate(navigate);
   onHashChange();
+  void checkQuickStartOnLaunch();
   window.addEventListener('hashchange', onHashChange);
   window.addEventListener('beforeunload', onBeforeUnload);
   window.addEventListener('keydown', onKeydown);
@@ -528,6 +564,15 @@ function copyChangedToken() {
         </a>
         <span class="desktop-crumb">{{ groupLabelMap.get(state.route.group) }}</span>
         <div class="topbar-actions">
+          <button
+            type="button"
+            class="topbar-quickstart-button"
+            title="打开快速开始向导"
+            @click="openQuickStart('wizard')"
+          >
+            <AppIcon name="sparkles" :size="14" />
+            <span>快速开始</span>
+          </button>
           <button
             v-if="ctx.state.publicListener"
             type="button"
@@ -778,8 +823,16 @@ function copyChangedToken() {
       </template>
     </UiModal>
 
+    <QuickStartModal
+      v-if="state.quickStartOpen && !(ctx.state.publicListener && ctx.state.mustChangeToken)"
+      :context="ctx"
+      :initial-mode="state.quickStartMode"
+      @close="state.quickStartOpen = false"
+      @navigate="id => void navigate(id)"
+    />
+
     <WhatsChangedModal
-      v-if="state.whatsChangedOpen && !(ctx.state.publicListener && ctx.state.mustChangeToken)"
+      v-if="state.whatsChangedOpen && !state.quickStartOpen && !(ctx.state.publicListener && ctx.state.mustChangeToken)"
       :from-version="state.whatsChangedFrom"
       :to-version="state.whatsChangedTo"
       :repository="state.whatsChangedRepo"
@@ -799,7 +852,7 @@ function copyChangedToken() {
     />
 
     <UiModal
-      v-if="state.searchOpen && !ctx.state.wsModalOpen && !(ctx.state.publicListener && ctx.state.mustChangeToken)"
+      v-if="state.searchOpen && !state.quickStartOpen && !ctx.state.wsModalOpen && !(ctx.state.publicListener && ctx.state.mustChangeToken)"
       title="全部功能"
       subtitle="搜索或选择页面 · Ctrl K"
       size="sm"
