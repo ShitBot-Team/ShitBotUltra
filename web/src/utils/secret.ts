@@ -9,6 +9,12 @@ export interface SecretDraftFields {
   _secretPreview?: string;
 }
 
+export interface CreatedSecretMeta {
+  reference: string;
+  value: string;
+  generated: boolean;
+}
+
 export function cleanDraftRecord<T extends object>(record: T): T {
   const copy = clone(record) as T & SecretDraftFields;
   delete copy._rawSecret;
@@ -17,14 +23,17 @@ export function cleanDraftRecord<T extends object>(record: T): T {
   return copy;
 }
 
-export async function resolveInlineSecret<T extends SecretDraftFields>(
+export async function resolveInlineSecretWithMeta<T extends SecretDraftFields>(
   api: ReturnType<typeof configurationAPI>,
   record: T,
   fallbackPrefix: string
-): Promise<T> {
-  if (!record._generateSecret && !record._rawSecret) return cleanDraftRecord(record);
-  const raw = record._generateSecret ? '' : String(record._rawSecret || '').trim();
-  if (!record._generateSecret && (raw.length < 32 || raw.length > 4096 || /[\r\n\0]/.test(raw))) {
+): Promise<{ record: T; created?: CreatedSecretMeta }> {
+  if (!record._generateSecret && !record._rawSecret) {
+    return { record: cleanDraftRecord(record) };
+  }
+  const generated = !!record._generateSecret;
+  const raw = generated ? '' : String(record._rawSecret || '').trim();
+  if (!generated && (raw.length < 32 || raw.length > 4096 || /[\r\n\0]/.test(raw))) {
     throw new Error('自定义密钥内容须为 32–4096 个字符，不能包含换行；也可留空使用随机生成，或直接填写 file:/env: 引用');
   }
   let base = String(record.id || fallbackPrefix || 'secret')
@@ -34,7 +43,7 @@ export async function resolveInlineSecret<T extends SecretDraftFields>(
     base = fallbackPrefix + '-secret';
   }
   const candidate = base.slice(0, 56) + '.token';
-  let result: { reference: string };
+  let result: { reference: string; value?: string };
   try {
     result = await api.secret(candidate, raw);
   } catch (error) {
@@ -45,5 +54,21 @@ export async function resolveInlineSecret<T extends SecretDraftFields>(
   }
   const clean = cleanDraftRecord(record);
   clean.token = result.reference;
+  return {
+    record: clean,
+    created: {
+      reference: result.reference,
+      value: result.value ?? raw,
+      generated,
+    },
+  };
+}
+
+export async function resolveInlineSecret<T extends SecretDraftFields>(
+  api: ReturnType<typeof configurationAPI>,
+  record: T,
+  fallbackPrefix: string
+): Promise<T> {
+  const { record: clean } = await resolveInlineSecretWithMeta(api, record, fallbackPrefix);
   return clean;
 }

@@ -42,7 +42,29 @@ function onInput(event: Event) {
 <template>
   <label class="field">
     <span>{{ label }}</span>
+    <div v-if="$slots.append" class="field-control-row">
+      <input
+        :id="id"
+        :type="type"
+        :value="modelValue ?? ''"
+        :placeholder="placeholder"
+        :readonly="readonly"
+        :disabled="disabled"
+        :required="required"
+        :autofocus="autofocus"
+        :maxlength="maxLength"
+        :inputmode="inputMode"
+        :pattern="pattern"
+        :min="min"
+        :max="max"
+        :step="step"
+        :autocomplete="autocomplete || (type === 'password' ? 'new-password' : 'off')"
+        @input="onInput"
+      >
+      <slot name="append" />
+    </div>
     <input
+      v-else
       :id="id"
       :type="type"
       :value="modelValue ?? ''"

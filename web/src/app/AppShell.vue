@@ -10,11 +10,14 @@ import WhatsChangedModal from '@/components/WhatsChangedModal.vue';
 import WsDisconnectModal from '@/components/WsDisconnectModal.vue';
 import { configurationAPI } from '@/features/config/api';
 import { useTheme } from '@/composables/useTheme';
+import { askConfirm, resolveConfirm, useConfirmState } from '@/composables/useConfirm';
+import UiConfirmModal from '@/components/UiConfirmModal.vue';
 import { findRoute, groups, routes, type RouteDef } from './routes';
 import type { AppContext, ReleaseNoteEntry } from '@/types/api';
 
 const LAST_SEEN_VERSION_KEY = 'sbu.lastSeenCoreVersion';
 const QUICK_START_DISMISSED_KEY = 'sbu.quickStartDismissed';
+const SIDEBAR_COLLAPSED_KEY = 'sbu.sidebarCollapsedGroups';
 const SEMVER_PATTERN = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 const props = defineProps<{
@@ -23,6 +26,7 @@ const props = defineProps<{
 
 const ctx = props.context;
 const theme = useTheme();
+const confirmState = useConfirmState();
 const dockIds = ['overview', 'nodes', 'adapters'] as const;
 const dockRoutes = dockIds.map(id => findRoute(id)!);
 const dockLabels = { overview: '概览', nodes: '服务器', adapters: '机器人' } as const;
@@ -89,15 +93,37 @@ const sidebarGroups = groups.map(group => ({
   ...group,
   routes: routes.filter(route => route.group === group.id),
 }));
-const collapsedGroups = reactive(new Set<string>());
+function loadCollapsedGroups(): string[] {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter(item => typeof item === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+const collapsedGroups = reactive(new Set<string>(loadCollapsedGroups()));
 let searchTrigger: HTMLElement | null = null;
+
+function persistCollapsedGroups() {
+  try {
+    localStorage.setItem(SIDEBAR_COLLAPSED_KEY, JSON.stringify(Array.from(collapsedGroups)));
+  } catch {
+    /* ignore storage errors */
+  }
+}
 
 function toggleGroup(id: string) {
   if (collapsedGroups.has(id)) collapsedGroups.delete(id);
   else collapsedGroups.add(id);
+  persistCollapsedGroups();
 }
 
-watch(() => state.route.group, group => collapsedGroups.delete(group));
+watch(() => state.route.group, group => {
+  if (collapsedGroups.delete(group)) persistCollapsedGroups();
+});
 watch(() => state.searchIndex, async index => {
   await nextTick();
   document.getElementById(`quick-result-${index}`)?.scrollIntoView({ block: 'nearest' });
@@ -251,7 +277,13 @@ async function navigate(id: string, fromHash = false) {
     if (!fromHash && location.hash !== '#/' + id) history.pushState(null, '', '#/' + id);
     return;
   }
-  if (ctx.isDirty() && !confirm('当前页面有未保存的修改或正在处理的操作。离开页面？')) {
+  if (ctx.isDirty() && !(await askConfirm({
+    title: '离开当前页面？',
+    message: '当前页面有未保存的修改或正在处理的操作。确定离开吗？',
+    confirmLabel: '离开页面',
+    cancelLabel: '留在此页',
+    danger: true,
+  }))) {
     if (fromHash) history.replaceState(null, '', '#/' + state.route.id);
     return;
   }
@@ -454,8 +486,16 @@ onBeforeUnmount(() => {
   ctx.setNavigate(() => {});
 });
 
-function logout() {
-  if (!ctx.isDirty() || confirm('退出将丢弃未保存的页面草稿。继续？')) ctx.logout();
+async function logout() {
+  if (!ctx.isDirty() || await askConfirm({
+    title: '退出连接？',
+    message: '退出将丢弃当前页面未保存的草稿。确定继续吗？',
+    confirmLabel: '退出连接',
+    cancelLabel: '继续编辑',
+    danger: true,
+  })) {
+    ctx.logout();
+  }
 }
 
 function generateStrongToken() {
@@ -729,7 +769,7 @@ function copyChangedToken() {
         </div>
 
         <p v-if="ctx.state.restartRequired" class="notice warning" role="status">
-          HTTP 监听或数据库存储配置已变更，需重启 Core 宿主切换底层连接。
+          HTTP 监听或数据库存储配置已变更，需重启 Core 服务端切换底层连接。
         </p>
 
         <div v-if="state.changedNotice" class="notice" role="status">
@@ -899,5 +939,16 @@ function copyChangedToken() {
         <button type="button" @click="logout">退出连接</button>
       </template>
     </UiModal>
+
+    <UiConfirmModal
+      v-if="confirmState"
+      :title="confirmState.title"
+      :message="confirmState.message"
+      :confirm-label="confirmState.confirmLabel"
+      :cancel-label="confirmState.cancelLabel"
+      :danger="confirmState.danger"
+      @confirm="resolveConfirm(true)"
+      @cancel="resolveConfirm(false)"
+    />
   </div>
 </template>

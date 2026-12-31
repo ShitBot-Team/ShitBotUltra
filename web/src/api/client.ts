@@ -23,6 +23,25 @@ export interface RequestOptions {
   headers?: Record<string, string>;
   binary?: boolean;
   signal?: AbortSignal;
+  skipUnauthorized?: boolean;
+}
+
+export function humanizeErrorMessage(raw: string): string {
+  const message = (raw || '').trim();
+  if (!message) return message;
+  const conflict = message.match(/^node\s+(\S+)\s+identity mode\s+(\S+)\s+conflicts with group\s+(\S+)\s+identity mode\s+(\S+)$/i);
+  if (conflict) {
+    return `节点「${conflict[1]}」的验证模式（${conflict[2]}）与所属服务器群组「${conflict[3]}」的验证模式（${conflict[4]}）冲突，请统一后再保存。`;
+  }
+  const dupNode = message.match(/^duplicate node id\s+(\S+)$/i);
+  if (dupNode) return `节点标识「${dupNode[1]}」已存在，请更换其他标识。`;
+  const authConflict = message.match(/^network\s+(\S+)\s+must have exactly one session authority$/i);
+  if (authConflict) return `服务器群组「${authConflict[1]}」必须有且只有一个会话主节点。`;
+  const refGroup = message.match(/^group\s+(\S+)\s+is still referenced/i);
+  if (refGroup) return `服务器群组「${refGroup[1]}」仍被节点引用，请先修改或移除相关节点。`;
+  const invalidToken = message.match(/^invalid admin token$/i);
+  if (invalidToken) return '管理 Token 不正确，请检查后重试。';
+  return message;
 }
 
 export function setToken(value: string): void {
@@ -103,16 +122,20 @@ export async function requestWithMeta<T = unknown>(
       throw new DOMException('会话已结束', 'AbortError');
     }
     if (response.status === 401) {
-      unauthorized();
-      throw new ApiError('管理凭据已失效，请重新连接', 'UNAUTHORIZED', 401);
+      if (!options.skipUnauthorized) {
+        unauthorized();
+        throw new ApiError('管理凭据已失效，请重新连接', 'UNAUTHORIZED', 401);
+      }
+      throw new ApiError('管理 Token 不正确，请检查后重试', 'UNAUTHORIZED', 401);
     }
     if (!response.ok) {
       const data = await response.json().catch(() => null) as { error?: { message?: string; code?: string } } | null;
       if (epoch !== generation || controller.signal.aborted) {
         throw new DOMException('请求已取消', 'AbortError');
       }
+      const rawMessage = data?.error?.message || `请求失败：HTTP ${response.status}`;
       throw new ApiError(
-        data?.error?.message || `请求失败：HTTP ${response.status}`,
+        humanizeErrorMessage(rawMessage),
         data?.error?.code || '',
         response.status
       );

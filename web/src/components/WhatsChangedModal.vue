@@ -21,7 +21,7 @@ const props = withDefaults(
     showClose?: boolean;
   }>(),
   {
-    title: "What's Changed · 版本更新日志",
+    title: '版本更新日志',
     subtitle: '',
     fromVersion: '',
     toVersion: '',

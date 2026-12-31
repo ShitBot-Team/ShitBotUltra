@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue';
+import { computed, onMounted, reactive } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
-import UiField from '@/components/UiField.vue';
+import UiSecretField from '@/components/UiSecretField.vue';
 import { isLoopbackHost } from '@/composables/useSession';
 import { useTheme } from '@/composables/useTheme';
 import type { AppContext } from '@/types/api';
@@ -18,6 +18,10 @@ const form = reactive({
   error: '',
 });
 
+onMounted(() => {
+  document.title = '连接控制台 · ShitBotUltra';
+});
+
 async function login() {
   if (form.busy || !form.credential.trim()) return;
   form.busy = true;
@@ -26,9 +30,8 @@ async function login() {
     await props.context.login(form.credential);
   } catch (error) {
     const err = error as { name?: string; message?: string };
-    form.error = err.name === 'AbortError' ? '连接超时，请检查 Core 地址。' : err.message || '连接失败';
+    form.error = err.name === 'AbortError' ? '连接超时，请检查 Core 服务端地址。' : err.message || '连接失败，请重试';
   } finally {
-    form.credential = '';
     form.busy = false;
   }
 }
@@ -74,13 +77,13 @@ async function retryLocalhost() {
         }}
       </p>
       <fieldset class="page-fields" :disabled="form.busy">
-        <UiField
+        <UiSecretField
           id="login-token"
           label="管理 Token"
           v-model="form.credential"
-          type="password"
-          placeholder="请输入自定义管理 Token（可在 secrets/admin.token 查看）"
-          autocomplete="off"
+          placeholder="输入管理 Token"
+          hint="可在配置目录 secrets/admin.token 查看。"
+          autocomplete="current-password"
           :required="true"
           :autofocus="true"
         />
@@ -103,7 +106,7 @@ async function retryLocalhost() {
       </p>
       <div class="login-note">
         <p class="muted">本机回环访问（<code>localhost</code> / <code>127.0.0.1</code> / <code>[::1]</code>）默认免 Token 进入，无需在浏览器保存密码。</p>
-        <p class="muted">开放局域网或公网监听前须先设置自定义管理 Token；远程连接每次刷新均需在页面内存重新验证，不写入本地存储。</p>
+        <p class="muted">开放局域网或公网监听前须先设置自定义管理 Token；远程连接每次刷新均需重新验证，不写入本地存储。</p>
       </div>
       <footer>ShitBot-Team and contributors · AGPL-3.0-only</footer>
     </form>

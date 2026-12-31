@@ -10,13 +10,16 @@ import {
   ChevronRight,
   Clock,
   Copy,
+  Database,
   Download,
   Eye,
   EyeOff,
+  FileCog,
   Globe,
   Image,
   Info,
   KeyRound,
+  Layers,
   LayoutGrid,
   Link2,
   Lock,
@@ -24,6 +27,7 @@ import {
   Mail,
   Menu,
   Moon,
+  Palette,
   Plug,
   Plus,
   RefreshCw,
@@ -36,25 +40,33 @@ import {
   Sun,
   Terminal,
   TriangleAlert,
+  Upload,
   Users,
   Wifi,
   X,
+  Zap,
 } from '@lucide/vue';
 
 export type IconName =
   | 'dashboard'
   | 'server'
+  | 'layers'
   | 'plug'
   | 'route'
   | 'users'
   | 'link'
   | 'terminal'
+  | 'zap'
   | 'box'
   | 'image'
+  | 'palette'
   | 'settings'
+  | 'fileCog'
+  | 'database'
   | 'activity'
   | 'clock'
   | 'download'
+  | 'upload'
   | 'info'
   | 'menu'
   | 'search'
@@ -84,17 +96,23 @@ export type IconName =
 const icons: Record<string, Component> = {
   dashboard: LayoutGrid,
   server: Server,
+  layers: Layers,
   plug: Plug,
   route: Route,
   users: Users,
   link: Link2,
   terminal: Terminal,
+  zap: Zap,
   box: Box,
   image: Image,
+  palette: Palette,
   settings: SlidersHorizontal,
+  fileCog: FileCog,
+  database: Database,
   activity: Activity,
   clock: Clock,
   download: Download,
+  upload: Upload,
   info: Info,
   menu: Menu,
   search: Search,

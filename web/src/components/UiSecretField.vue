@@ -10,6 +10,7 @@ const props = withDefaults(
     readonly?: boolean;
     disabled?: boolean;
     required?: boolean;
+    autofocus?: boolean;
     id?: string;
     autocomplete?: string;
     hint?: string;
@@ -34,7 +35,36 @@ function onInput(event: Event) {
 <template>
   <div class="field">
     <span>{{ label }}</span>
-    <div class="secret-control">
+    <div v-if="$slots.append" class="field-control-row">
+      <div class="secret-control">
+        <input
+          :id="id"
+          :type="visible || readonly ? 'text' : 'password'"
+          :value="modelValue ?? ''"
+          :placeholder="placeholder"
+          :readonly="readonly"
+          :disabled="disabled"
+          :required="required"
+          :autofocus="autofocus"
+          :autocomplete="autocomplete"
+          @input="onInput"
+        >
+        <button
+          v-if="!readonly"
+          type="button"
+          class="secret-toggle"
+          :title="visible ? '隐藏内容' : '显示内容'"
+          :aria-label="visible ? '隐藏内容' : '显示内容'"
+          :aria-pressed="visible"
+          :disabled="disabled"
+          @click="visible = !visible"
+        >
+          <AppIcon :name="visible ? 'eyeOff' : 'eye'" :size="16" />
+        </button>
+      </div>
+      <slot name="append" />
+    </div>
+    <div v-else class="secret-control">
       <input
         :id="id"
         :type="visible || readonly ? 'text' : 'password'"
@@ -43,6 +73,7 @@ function onInput(event: Event) {
         :readonly="readonly"
         :disabled="disabled"
         :required="required"
+        :autofocus="autofocus"
         :autocomplete="autocomplete"
         @input="onInput"
       >

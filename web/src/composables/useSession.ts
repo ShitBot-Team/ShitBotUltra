@@ -208,6 +208,7 @@ export function createSession(): AppContext {
     runtimeRefreshVersion++;
     setToken('');
     hooks = null;
+    if (typeof document !== 'undefined') document.title = '连接控制台 · ShitBotUltra';
     Object.assign(state, initial());
   }
 
@@ -318,6 +319,8 @@ export function createSession(): AppContext {
     setToken(credential.trim());
     const epoch = sessionGeneration();
     try {
+      // Probe credentials once before firing parallel dashboard reads.
+      await request('/api/v1/status', { skipUnauthorized: true });
       await refresh();
     } catch (error) {
       if (epoch === sessionGeneration()) logout();
@@ -339,6 +342,7 @@ export function createSession(): AppContext {
     setToken('');
     const epoch = sessionGeneration();
     try {
+      await request('/api/v1/status', { skipUnauthorized: true });
       await refresh();
       if (epoch !== sessionGeneration()) return false;
       state.authenticated = true;

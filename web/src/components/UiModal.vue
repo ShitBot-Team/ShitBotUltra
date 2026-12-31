@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import AppIcon from './AppIcon.vue';
 
 const props = withDefaults(
@@ -23,6 +24,8 @@ const emit = defineEmits<{
   close: [];
 }>();
 
+const backdropRef = ref<HTMLElement | null>(null);
+
 function tryClose() {
   if (props.dismissible && !props.busy) emit('close');
 }
@@ -31,22 +34,33 @@ function onBackdropClick(event: MouseEvent) {
   if (event.target === event.currentTarget) tryClose();
 }
 
-function onKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') {
-    event.stopPropagation();
-    tryClose();
-  }
+function onWindowKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return;
+  const modals = document.querySelectorAll('.modal-backdrop');
+  const topModal = modals[modals.length - 1];
+  if (!topModal || topModal !== backdropRef.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  tryClose();
 }
+
+onMounted(() => {
+  window.addEventListener('keydown', onWindowKeydown);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onWindowKeydown);
+});
 </script>
 
 <template>
   <div
+    ref="backdropRef"
     class="modal-backdrop"
     role="dialog"
     aria-modal="true"
     :aria-label="title"
     @click="onBackdropClick"
-    @keydown="onKeydown"
   >
     <div :class="['modal-dialog', size ? 'modal-' + size : '']">
       <div class="modal-header">

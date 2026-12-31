@@ -1,4 +1,5 @@
 import { onBeforeUnmount, reactive, watch } from 'vue';
+import { askConfirm } from '@/composables/useConfirm';
 import { configurationAPI } from '@/features/config/api';
 import { clone, json } from '@/utils/format';
 import type { AppContext, Configuration, ConfigurationSections } from '@/types/api';
@@ -60,8 +61,14 @@ export function useSettings<K extends SectionKey>(
 
   const dirty = () => state.draft !== null && json(state.draft) !== state.original;
 
-  async function load(): Promise<boolean> {
-    if (dirty() && !confirm('重新读取将丢弃此页面的配置草稿。继续？')) return false;
+  async function load(skipConfirm = false): Promise<boolean> {
+    if (!skipConfirm && dirty() && !(await askConfirm({
+      title: '放弃未保存的修改？',
+      message: '重新读取将丢弃当前分区的配置草稿并恢复为已保存内容。确定继续吗？',
+      confirmLabel: '放弃修改',
+      cancelLabel: '继续编辑',
+      danger: true,
+    }))) return false;
     const result = await api.settings();
     receive(result);
     state.selected = -1;
@@ -96,7 +103,7 @@ export function useSettings<K extends SectionKey>(
       }
       view.notify(
         result.restart_required
-          ? '已保存并备份，HTTP 监听或数据库存储配置已变更，需重启 Core 宿主切换底层连接。'
+          ? '已保存并备份，HTTP 监听或数据库存储配置已变更，需重启 Core 服务端切换底层连接。'
           : '已保存，配置已立即热更新生效并持久化至缓存与数据库。'
       );
       return true;
