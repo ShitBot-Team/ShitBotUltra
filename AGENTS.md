@@ -12,10 +12,11 @@
 | Repo | Component / Package | Role |
 | --- | --- | --- |
 | `ShitBotUltra` | `shitbotteam.ultra.core`, `webui` | Core engine, protocols, WebUI, adapters, templates, ChromeHeadlessShell manager, SQLite imports |
-| `ShitBotUltra-Desktop` | `shitbotteam.ultra.desktop` | Windows WinUI 3 console + bundled `core-host` |
-| `ShitBotUltra-CLI` | `shitbotteam.ultra.cli` (`sbu`) | Standalone Go CLI host |
+| `ShitBotUltra-Desktop` | `shitbotteam.ultra.desktop` | Windows Avalonia UI 11.3 console + bundled `core-host` |
+| `ShitBotUltra-CLI` | `shitbotteam.ultra.cli` (`sbu`) | Standalone Go CLI host with SHA-256 self-updater |
 | `ShitBotUltra-MC-API` | `shitbotteam.ultra.minecraft.{api,bridge}` | Embeddable Java 8 Bridge client & API library |
-| `ShitBotUltra-Minecraft` | `shitbotteam.ultra.minecraft.*` | Thin Paper/Folia/Velocity/Bungee/Nukkit plugins (currently planning docs only) |
+| `ShitBotUltra-Minecraft` | `shitbotteam.ultra.minecraft.*` | Thin Bukkit/Paper/Folia/Velocity/Bungee/Nukkit plugins |
+| `astrbot_plugin_shitbotultra` | `astrbot_plugin_shitbotultra` | AstrBot v4 integration plugin (HTTP + WS ticket API) |
 
 ## 2. Core Repository Map
 

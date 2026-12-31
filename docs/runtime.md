@@ -1,6 +1,6 @@
 # 宿主集成与配置目录
 
-ShitBotUltra Core 采用 Go 1.24 编写（module 路径为 `github.com/ShitBot-Team/ShitBotUltra`）。除独立的 `cmd/core` 程序外，CLI、Windows Desktop 等宿主程序都通过公开的 `runtime` 包直接把 Core 嵌进自身进程运行。
+ShitBotUltra Core 采用 Go 1.25+ 编写（module 路径为 `github.com/ShitBot-Team/ShitBotUltra`）。除独立的 `cmd/core` 程序外，CLI、Windows Desktop 等宿主程序都通过公开的 `runtime` 包直接把 Core 嵌进自身进程运行。
 
 > 二次集成时只需导入 `runtime` 和 `sdk/*`，不要直接依赖 `internal/*` 或绕过 Core 直接读写 `core.sqlite`。
 

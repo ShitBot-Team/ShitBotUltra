@@ -10,7 +10,7 @@
 ## 核心特性
 
 - **多平台机器人接入**：原生支持 **OneBot v11**、**QQ 官方机器人**（WebSocket 群 / 单聊 / 频道）与 **Discord**（Gateway + REST v10），按平台与 AppID 严格隔离用户身份。
-- **开箱即用 WebUI**：随 Core 单文件内嵌发布（基于本地 Vue 3 ES Modules，可选 Vite 打包），提供深浅色主题、后台任务中心、密钥显隐切换、首次改密引导，以及 ChromeHeadlessShell 一键下载与 CDP 自动探测。
+- **开箱即用 WebUI**：随 Core 单文件内嵌发布（基于 Vue 3 + TypeScript + Tailwind CSS v4，Vite 构建），提供深浅色主题、后台任务中心、密钥显隐切换、首次改密引导、节点版本兼容状态，以及 ChromeHeadlessShell 一键下载与 CDP 自动探测。
 - **白名单与玩家数据**：登录验证码授权、多角色绑定、踢出联动、在线玩家统计与背包快照保留。
 - **无头浏览器图片渲染**：内置在线人数、玩家资料与服务器性能模板，支持模板草稿在线编辑、版本发布/回滚及自定义 HTML/CSS 模板包。
 - **本地插件与定时任务**：内嵌 Goja JavaScript 引擎扩展事件与群命令；内置 `interval` / `daily` 调度器与执行记录审计。
