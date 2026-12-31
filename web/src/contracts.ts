@@ -137,8 +137,37 @@ export interface HostMetrics {
   goroutines: number;
   database_driver?: string;
 }
+export type CompatibilityStatus =
+  | 'latest'
+  | 'compatible'
+  | 'outdated'
+  | 'ahead'
+  | 'incompatible'
+  | 'unknown';
+export interface NodeCompatibility {
+  status: CompatibilityStatus;
+  core_version?: string;
+  core_protocol_version: number;
+  min_protocol_version: number;
+  max_protocol_version: number;
+  client_protocol_version?: number;
+  client_mc_api_version?: string;
+  client_adapter_version?: string;
+  min_mc_api_version?: string;
+  latest_mc_api_version?: string;
+  min_adapter_version?: string;
+  latest_adapter_version?: string;
+  update_required: boolean;
+  update_available: boolean;
+  message?: string;
+  update_url?: string;
+  features?: string[];
+}
 export interface NodeConnection {
   id: string; network_id: string; server_id: string; connected: boolean; boot_id?: string; platform?: string;
+  protocol_version?: number; mc_api_version?: string; adapter_version?: string; minecraft_version?: string;
+  features?: string[]; compatibility?: NodeCompatibility;
+  last_error_code?: string; last_error_message?: string; last_attempt_at?: string;
   capabilities: string[]; allowed_actions: NodeAction[]; since?: string;
   telemetry?: ServerPerformanceMetrics;
 }

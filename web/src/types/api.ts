@@ -24,6 +24,8 @@ import type {
 export interface StatusInfo {
   state?: string;
   version?: string;
+  admin_api_version?: number;
+  bridge_protocol_version?: number;
   default_admin_token?: boolean;
   has_custom_admin_token?: boolean;
   public_listener?: boolean;

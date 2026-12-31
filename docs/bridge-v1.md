@@ -7,11 +7,23 @@ Minecraft 服务端（Paper、Folia、Velocity、Bungee 等）通过 `/bridge/v1
 ## 连接建立与断点恢复
 
 1. **握手鉴权**：游戏插件连接 `ws(s)://<host>/bridge/v1`，Header 需携带 `X-SBU-Client: sbu-...`、`Authorization: Bearer <node_token>` 与 `X-SBU-Node-ID: <node_id>`（请勿发送浏览器 `Origin` Header，不开启 WebSocket 压缩）。Core 会先校验 `X-SBU-Client` 与信封中的 `sbu` 字段格式合法性，再执行令牌与节点鉴权及下一步处理。同一 `node_id` 同一时间仅允许一个活动会话，重复连接会返回 HTTP 409。
-2. **发送 `hello`**：连接成功后 10 秒内发送 `kind=control`、`type=hello`、`sequence=0` 且带 `sbu` 字段的信封。节点 ID、`network_id`、`server_id` 必须与 Core 配置匹配；`boot_id` 每次开服重新生成，同一进程内断线重连保持不变。
-3. **接收 `welcome` 与状态同步**：Core 返回心跳规则（每 20 秒发送一次 WebSocket Ping，10 秒无回应断开）、单条消息上限（3 MiB）、持久化事件游标以及 `snapshot_required` 标记。
+2. **发送 `hello`**：连接成功后 10 秒内发送 `kind=control`、`type=hello`、`sequence=0` 且带 `sbu` 字段的信封。节点 ID、`network_id`、`server_id` 必须与 Core 配置匹配；`boot_id` 每次开服重新生成，同一进程内断线重连保持不变。建议同时附带 `mc_api_version`、`min_protocol_version`、`max_protocol_version`、`protocol_versions` 与 `features` 字段供 Core 进行版本展示与兼容性判定。
+3. **接收 `welcome` / `handshake.rejected` 与状态同步**：
+   - 兼容时，Core 返回 `welcome`，其中除心跳规则（默认 20 秒发送一次 WebSocket Ping，10 秒无回应断开）、单条消息上限（默认 3 MiB）、持久化事件游标与 `snapshot_required` 标记外，还会携带 `core_version`、`min_protocol_version`、`max_protocol_version`、`features` 及 `compatibility`（`latest` / `compatible` / `outdated` / `ahead` / `incompatible`）。若客户端低于最新但仍兼容，会话正常运行并提示 `outdated`（可更新）。
+   - 若协议主版本或 `mc_api_version` 低于 Core 最低兼容要求（例如 Core 做了破坏性更新），Core 会在鉴权通过后返回 `kind=control`、`type=handshake.rejected`（携带 `error.code=INCOMPATIBLE_VERSION`、`compatibility` 及 `update_url`）并以 WebSocket `1008` 关闭连接；同时在管理界面与 `NodeStatus` 中保留最近一次被拒绝节点的版本信息与“不适配 · 需更新”提示。
    - **序号规则**：收发双方向各自维护严格递增的 `sequence`（`1` 到 `2^53-1`），重启或重连新事件必须高于 `resume_sequence`。
    - **权威节点快照**：配置为 `session_authority: true` 的节点在每次连接后必须优先上报一次最新的全服 `players.snapshot`，使 Core 以真实在线状态为基准恢复。
 4. **确认语义（`ack`）**：Core 将事件写入游标后返回 `ack`；已确认过的游标事件不会重复处理。`ack` 表示 Core 已受理落盘，不代表外部聊天平台已确认送达。队列满时，请求返回 `BUSY`，事件则会触发 `event.rejected` 并断开连接以便客户端重连对账。
+
+---
+
+## 版本兼容性与后续演进规范
+
+兼容策略集中维护在 [api/bridge/v1/compat.go](../api/bridge/v1/compat.go)，协议编解码适配入口位于 [internal/gateway/minecraft/protocol_adapter.go](../internal/gateway/minecraft/protocol_adapter.go)：
+
+- **新增非破坏性功能**（可选字段、新事件、新能力）：保持 `MinProtocolVersion` 不变，按需更新 `LatestMCAPIVersion` 与 `KnownFeatures`；旧版 MC API 可继续正常运行并显示 `outdated`（可更新）。
+- **破坏性更新**（旧版客户端无法继续安全通信）：提高 `Version` 与 `MinProtocolVersion`（和/或 `MinCompatibleMCAPIVersion`），必要时将 `AllowLegacyWithoutMCAPIVersion` 设为 `false`。旧版客户端会被结构化拒绝并提示更新。
+- **双协议过渡期**（如同时兼容 v1 与 v2）：在 `protocol_adapter.go` 中注册 `v2ProtocolAdapter`，保留 `MinProtocolVersion = 1`，将 `Version` 与 `MaxProtocolVersion` 提升为 `2`。
 
 ---
 

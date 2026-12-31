@@ -35,35 +35,51 @@ type Handler interface {
 }
 
 type NodeStatus struct {
-	ID             string                    `json:"id"`
-	NetworkID      string                    `json:"network_id"`
-	ServerID       string                    `json:"server_id"`
-	Connected      bool                      `json:"connected"`
-	BootID         string                    `json:"boot_id,omitempty"`
-	Platform       string                    `json:"platform,omitempty"`
-	Capabilities   []string                  `json:"capabilities"`
-	AllowedActions []string                  `json:"allowed_actions"`
-	Since          time.Time                 `json:"since,omitempty"`
-	Telemetry      *bridge.ServerPerformance `json:"telemetry,omitempty"`
+	ID               string                    `json:"id"`
+	NetworkID        string                    `json:"network_id"`
+	ServerID         string                    `json:"server_id"`
+	Connected        bool                      `json:"connected"`
+	BootID           string                    `json:"boot_id,omitempty"`
+	Platform         string                    `json:"platform,omitempty"`
+	ProtocolVersion  int                       `json:"protocol_version,omitempty"`
+	MCAPIVersion     string                    `json:"mc_api_version,omitempty"`
+	AdapterVersion   string                    `json:"adapter_version,omitempty"`
+	MinecraftVersion string                    `json:"minecraft_version,omitempty"`
+	Features         []string                  `json:"features,omitempty"`
+	Compatibility    *bridge.Compatibility     `json:"compatibility,omitempty"`
+	LastErrorCode    string                    `json:"last_error_code,omitempty"`
+	LastErrorMessage string                    `json:"last_error_message,omitempty"`
+	LastAttemptAt    time.Time                 `json:"last_attempt_at,omitempty"`
+	Capabilities     []string                  `json:"capabilities"`
+	AllowedActions   []string                  `json:"allowed_actions"`
+	Since            time.Time                 `json:"since,omitempty"`
+	Telemetry        *bridge.ServerPerformance `json:"telemetry,omitempty"`
 }
 
 type Hub struct {
-	ctx        context.Context
-	db         storage.Database
-	nodes      map[string]config.Node
-	tokens     map[string]string
-	handler    Handler
-	mu         sync.RWMutex
-	clients    map[string]*session
-	connecting map[string]bool
-	closed     bool
-	wg         sync.WaitGroup
+	ctx              context.Context
+	db               storage.Database
+	nodes            map[string]config.Node
+	tokens           map[string]string
+	handler          Handler
+	coreVersion      string
+	compatNotifier   func(CompatEvent)
+	mu               sync.RWMutex
+	clients          map[string]*session
+	connecting       map[string]bool
+	lastRejected     map[string]rejectedNodeSnapshot
+	compatNotifiedAt map[string]time.Time
+	closed           bool
+	wg               sync.WaitGroup
 }
 
 type session struct {
 	hub              *Hub
 	node             atomic.Pointer[config.Node]
+	proto            protocolAdapter
+	protocolVersion  int
 	hello            bridge.Hello
+	compat           bridge.Compatibility
 	conn             *websocket.Conn
 	ctx              context.Context
 	cancel           context.CancelFunc
@@ -103,11 +119,65 @@ func New(ctx context.Context, db storage.Database, nodes []config.Node, tokens m
 	for k, v := range tokens {
 		copiedTokens[k] = v
 	}
-	h := &Hub{ctx: ctx, db: db, nodes: map[string]config.Node{}, tokens: copiedTokens, handler: handler, clients: map[string]*session{}, connecting: map[string]bool{}}
+	h := &Hub{
+		ctx:              ctx,
+		db:               db,
+		nodes:            map[string]config.Node{},
+		tokens:           copiedTokens,
+		handler:          handler,
+		clients:          map[string]*session{},
+		connecting:       map[string]bool{},
+		lastRejected:     map[string]rejectedNodeSnapshot{},
+		compatNotifiedAt: map[string]time.Time{},
+	}
 	for _, n := range nodes {
 		h.nodes[n.ID] = cloneNode(n)
 	}
 	return h
+}
+
+// SetCoreVersion sets the running Core version reported during Bridge handshakes.
+func (h *Hub) SetCoreVersion(version string) {
+	h.mu.Lock()
+	h.coreVersion = strings.TrimSpace(version)
+	h.mu.Unlock()
+}
+
+// SetCompatNotifier registers an optional callback invoked (rate-limited) when an
+// authenticated node connects with an outdated version or is rejected as incompatible.
+func (h *Hub) SetCompatNotifier(fn func(CompatEvent)) {
+	h.mu.Lock()
+	h.compatNotifier = fn
+	h.mu.Unlock()
+}
+
+func (h *Hub) notifyCompat(event CompatEvent) {
+	now := time.Now()
+	key := compatNoticeKey(event.NodeID, event.Compatibility)
+	h.mu.Lock()
+	fn := h.compatNotifier
+	if fn == nil {
+		h.mu.Unlock()
+		return
+	}
+	if last, ok := h.compatNotifiedAt[key]; ok && now.Sub(last) < time.Minute {
+		h.mu.Unlock()
+		return
+	}
+	// Bound rate-limit map size across long-lived processes.
+	if len(h.compatNotifiedAt) > 512 {
+		for k, ts := range h.compatNotifiedAt {
+			if now.Sub(ts) >= time.Minute {
+				delete(h.compatNotifiedAt, k)
+			}
+		}
+		if len(h.compatNotifiedAt) > 512 {
+			clear(h.compatNotifiedAt)
+		}
+	}
+	h.compatNotifiedAt[key] = now
+	h.mu.Unlock()
+	fn(event)
 }
 
 // Reconcile atomically updates registered nodes and tokens. Live sessions whose
@@ -146,6 +216,11 @@ func (h *Hub) Reconcile(nodes []config.Node, tokens map[string]string) bool {
 	oldTokens := h.tokens
 	h.nodes = nextNodes
 	h.tokens = nextTokens
+	for id := range h.lastRejected {
+		if _, exists := nextNodes[id]; !exists {
+			delete(h.lastRejected, id)
+		}
+	}
 	var toCancel []*session
 	for id, sess := range h.clients {
 		next, exists := nextNodes[id]
@@ -240,12 +315,52 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var first bridge.Envelope
-	var hello bridge.Hello
-	if json.Unmarshal(data, &first) != nil || !config.ValidSBUClient(first.SBU) || json.Unmarshal(first.Payload, &hello) != nil || first.ProtocolVersion != bridge.Version || first.Kind != "control" || first.Type != "hello" || first.NodeID != node.ID || first.BootID != hello.BootID || hello.ProtocolVersion != bridge.Version || hello.NodeID != node.ID || hello.NetworkID != node.NetworkID || hello.ServerID != node.ServerID || !adapter.ValidID(hello.BootID) || len(hello.Capabilities) > 64 {
+	if json.Unmarshal(data, &first) != nil || !config.ValidSBUClient(first.SBU) || first.Kind != "control" || first.Type != "hello" || first.NodeID != node.ID || !adapter.ValidID(first.MessageID) || first.Sequence != 0 || first.OccurredAt.IsZero() {
 		_ = conn.Close(websocket.StatusPolicyViolation, "invalid handshake")
 		return
 	}
-	if !adapter.ValidID(first.MessageID) || first.Sequence != 0 || first.OccurredAt.IsZero() || !adapter.ValidID(hello.Platform) || !adapter.ValidID(hello.AdapterVersion) || !adapter.ValidID(hello.MinecraftVersion) {
+	h.mu.RLock()
+	coreVersion := h.coreVersion
+	h.mu.RUnlock()
+	protoAdapter, protoOK := selectProtocolAdapter(first.ProtocolVersion)
+	var hello bridge.Hello
+	if protoOK {
+		var decodeErr error
+		hello, decodeErr = protoAdapter.decodeHello(first)
+		if decodeErr != nil {
+			_ = conn.Close(websocket.StatusPolicyViolation, "invalid handshake")
+			return
+		}
+	} else {
+		// Decode best-effort metadata so Core can display the attempted version and tell the user to update.
+		_ = json.Unmarshal(first.Payload, &hello)
+		if hello.ProtocolVersion == 0 {
+			hello.ProtocolVersion = first.ProtocolVersion
+		}
+		if hello.BootID != "" && hello.BootID != first.BootID {
+			_ = conn.Close(websocket.StatusPolicyViolation, "invalid handshake")
+			return
+		}
+		if hello.NodeID != "" && hello.NodeID != node.ID {
+			_ = conn.Close(websocket.StatusPolicyViolation, "invalid handshake")
+			return
+		}
+		if hello.NetworkID != "" && hello.NetworkID != node.NetworkID {
+			_ = conn.Close(websocket.StatusPolicyViolation, "invalid handshake")
+			return
+		}
+		if hello.ServerID != "" && hello.ServerID != node.ServerID {
+			_ = conn.Close(websocket.StatusPolicyViolation, "invalid handshake")
+			return
+		}
+		h.rejectIncompatible(ctx, conn, node, first.BootID, hello, bridge.EvaluateCompatibility(hello, coreVersion))
+		return
+	}
+	if first.BootID != hello.BootID || hello.ProtocolVersion != first.ProtocolVersion || hello.NodeID != node.ID || hello.NetworkID != node.NetworkID || hello.ServerID != node.ServerID || !adapter.ValidID(hello.BootID) || len(hello.Capabilities) > 64 {
+		_ = conn.Close(websocket.StatusPolicyViolation, "invalid handshake")
+		return
+	}
+	if !adapter.ValidID(hello.Platform) || !adapter.ValidID(hello.AdapterVersion) || !adapter.ValidID(hello.MinecraftVersion) || validateOptionalHelloMetadata(hello) != nil {
 		_ = conn.Close(websocket.StatusPolicyViolation, "invalid node metadata")
 		return
 	}
@@ -255,13 +370,44 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s := &session{hub: h, hello: hello, conn: conn, ctx: ctx, cancel: cancel, since: time.Now().UTC(), pending: map[string]chan bridge.Envelope{}, queue: make(chan bridge.Envelope, 64), snapshotRequired: node.SessionAuthority}
+	compat := bridge.EvaluateCompatibility(hello, coreVersion)
+	if compat.Status == bridge.CompatIncompatible {
+		h.rejectIncompatible(ctx, conn, node, hello.BootID, hello, compat)
+		return
+	}
+	s := &session{
+		hub:              h,
+		proto:            protoAdapter,
+		protocolVersion:  protoAdapter.version(),
+		hello:            hello,
+		compat:           compat,
+		conn:             conn,
+		ctx:              ctx,
+		cancel:           cancel,
+		since:            time.Now().UTC(),
+		pending:          map[string]chan bridge.Envelope{},
+		queue:            make(chan bridge.Envelope, 64),
+		snapshotRequired: node.SessionAuthority,
+	}
 	s.setNode(node)
 	err = h.db.QueryRowContext(ctx, "SELECT sequence FROM bridge_cursors WHERE node_id=? AND boot_id=?", node.ID, hello.BootID).Scan(&s.cursor)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return
 	}
-	welcome := bridge.Welcome{ProtocolVersion: bridge.Version, SessionID: securefs.ID(), ServerTime: time.Now().UTC(), HeartbeatSeconds: 20, MaxMessageBytes: maxMessage, ResumeSequence: s.cursor, SnapshotRequired: s.snapshotRequired}
+	welcome := protoAdapter.buildWelcome(bridge.Welcome{
+		ProtocolVersion:    protoAdapter.version(),
+		CoreVersion:        coreVersion,
+		MinProtocolVersion: bridge.MinProtocolVersion,
+		MaxProtocolVersion: bridge.MaxProtocolVersion,
+		SessionID:          securefs.ID(),
+		ServerTime:         time.Now().UTC(),
+		HeartbeatSeconds:   20,
+		MaxMessageBytes:    maxMessage,
+		ResumeSequence:     s.cursor,
+		SnapshotRequired:   s.snapshotRequired,
+		Features:           slices.Clone(bridge.KnownFeatures),
+		Compatibility:      cloneCompatibility(&compat),
+	})
 	h.mu.Lock()
 	curNode, curOK = h.nodes[node.ID]
 	curToken = h.tokens[node.ID]
@@ -272,6 +418,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.setNode(curNode)
 	node = curNode
 	h.clients[node.ID] = s
+	delete(h.lastRejected, node.ID)
 	h.mu.Unlock()
 	connected := false
 	defer func() {
@@ -293,6 +440,18 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	connected = true
 	h.handler.GameConnected(ctx, s.currentNode(), hello.BootID)
+	if compat.Status == bridge.CompatOutdated {
+		h.notifyCompat(CompatEvent{
+			NodeID:           node.ID,
+			NetworkID:        node.NetworkID,
+			ServerID:         node.ServerID,
+			ProtocolVersion:  hello.ProtocolVersion,
+			MCAPIVersion:     hello.MCAPIVersion,
+			AdapterVersion:   hello.AdapterVersion,
+			MinecraftVersion: hello.MinecraftVersion,
+			Compatibility:    compat,
+		})
+	}
 	var workers sync.WaitGroup
 	workers.Add(3)
 	go func() { defer workers.Done(); s.process() }()
@@ -304,12 +463,87 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	workers.Wait()
 }
 
+func (h *Hub) rejectIncompatible(ctx context.Context, conn *websocket.Conn, node config.Node, bootID string, hello bridge.Hello, compat bridge.Compatibility) {
+	safeStr := func(v string) string {
+		if len(v) > 64 || !adapter.ValidID(v) {
+			return ""
+		}
+		return v
+	}
+	mcAPIVer := safeStr(hello.MCAPIVersion)
+	adapterVer := safeStr(hello.AdapterVersion)
+	mcVer := safeStr(hello.MinecraftVersion)
+	platform := safeStr(hello.Platform)
+	safeBoot := safeStr(bootID)
+	if safeBoot == "" {
+		safeBoot = "unknown"
+	}
+	compat.ClientMCAPIVersion = mcAPIVer
+	compat.ClientAdapterVersion = adapterVer
+	now := time.Now().UTC()
+	h.mu.Lock()
+	if _, exists := h.nodes[node.ID]; exists {
+		h.lastRejected[node.ID] = rejectedNodeSnapshot{
+			ProtocolVersion:  hello.ProtocolVersion,
+			MCAPIVersion:     mcAPIVer,
+			AdapterVersion:   adapterVer,
+			MinecraftVersion: mcVer,
+			Platform:         platform,
+			Compatibility:    *cloneCompatibility(&compat),
+			ErrorCode:        "INCOMPATIBLE_VERSION",
+			ErrorMessage:     compat.Message,
+			AttemptedAt:      now,
+		}
+	}
+	h.mu.Unlock()
+	h.notifyCompat(CompatEvent{
+		NodeID:           node.ID,
+		NetworkID:        node.NetworkID,
+		ServerID:         node.ServerID,
+		ProtocolVersion:  hello.ProtocolVersion,
+		MCAPIVersion:     mcAPIVer,
+		AdapterVersion:   adapterVer,
+		MinecraftVersion: mcVer,
+		Compatibility:    compat,
+	})
+	payload, err := json.Marshal(bridge.HandshakeRejected{
+		Code:                  "INCOMPATIBLE_VERSION",
+		Message:               compat.Message,
+		ClientProtocolVersion: hello.ProtocolVersion,
+		CoreProtocolVersion:   bridge.Version,
+		MinProtocolVersion:    bridge.MinProtocolVersion,
+		MaxProtocolVersion:    bridge.MaxProtocolVersion,
+		Compatibility:         compat,
+	})
+	if err == nil {
+		env := bridge.Envelope{
+			ProtocolVersion: bridge.Version,
+			SBU:             bridgeSBUClientTag,
+			Kind:            "control",
+			Type:            "handshake.rejected",
+			MessageID:       securefs.ID(),
+			NodeID:          node.ID,
+			BootID:          safeBoot,
+			Sequence:        1,
+			OccurredAt:      now,
+			Payload:         payload,
+			Error:           &bridge.Error{Code: "INCOMPATIBLE_VERSION", Message: compat.Message},
+		}
+		if data, marshalErr := json.Marshal(env); marshalErr == nil && len(data) <= maxMessage {
+			writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			_ = conn.Write(writeCtx, websocket.MessageText, data)
+			cancel()
+		}
+	}
+	_ = conn.Close(websocket.StatusPolicyViolation, "incompatible version")
+}
+
 func (s *session) write(ctx context.Context, kind, typ, requestID string, payload any, remoteErr *bridge.Error) error {
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
-	e := bridge.Envelope{ProtocolVersion: bridge.Version, SBU: bridgeSBUClientTag, Kind: kind, Type: typ, MessageID: securefs.ID(), RequestID: requestID, NodeID: s.currentNode().ID, BootID: s.hello.BootID, OccurredAt: time.Now().UTC(), Payload: data, Error: remoteErr}
+	e := bridge.Envelope{ProtocolVersion: s.protocolVersion, SBU: bridgeSBUClientTag, Kind: kind, Type: typ, MessageID: securefs.ID(), RequestID: requestID, NodeID: s.currentNode().ID, BootID: s.hello.BootID, OccurredAt: time.Now().UTC(), Payload: data, Error: remoteErr}
 	return s.writeEnvelope(ctx, e)
 }
 
@@ -323,7 +557,7 @@ func (s *session) writeEnvelope(ctx context.Context, e bridge.Envelope) error {
 	if e.Sequence > bridge.MaxSequence {
 		return fault.New("SESSION_EXPIRED", "连接序号已耗尽")
 	}
-	data, err := json.Marshal(e)
+	data, err := s.proto.encodeEnvelope(e)
 	if err != nil {
 		return err
 	}
@@ -345,15 +579,15 @@ func (s *session) read() {
 		if kind != websocket.MessageText {
 			return
 		}
-		var e bridge.Envelope
-		if json.Unmarshal(data, &e) != nil {
+		e, err := s.proto.decodeEnvelope(data)
+		if err != nil {
 			return
 		}
 		if !config.ValidSBUClient(e.SBU) {
 			_ = s.conn.Close(websocket.StatusPolicyViolation, "invalid sbu")
 			return
 		}
-		if e.ProtocolVersion != bridge.Version || e.NodeID != s.currentNode().ID || e.BootID != s.hello.BootID || !adapter.ValidID(e.MessageID) || !adapter.ValidID(e.Type) || len(e.Type) > 128 || e.OccurredAt.IsZero() || e.Sequence == 0 || e.Sequence > bridge.MaxSequence || e.Sequence <= last {
+		if e.ProtocolVersion != s.protocolVersion || e.NodeID != s.currentNode().ID || e.BootID != s.hello.BootID || !adapter.ValidID(e.MessageID) || !adapter.ValidID(e.Type) || len(e.Type) > 128 || e.OccurredAt.IsZero() || e.Sequence == 0 || e.Sequence > bridge.MaxSequence || e.Sequence <= last {
 			return
 		}
 		last = e.Sequence
@@ -566,7 +800,7 @@ func (h *Hub) Request(ctx context.Context, nodeID, capability string, payload an
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.pending, id); s.mu.Unlock() }()
 	deadline, _ := ctx.Deadline()
-	e := bridge.Envelope{ProtocolVersion: bridge.Version, SBU: bridgeSBUClientTag, Kind: "request", Type: capability, MessageID: securefs.ID(), RequestID: id, NodeID: nodeID, BootID: s.hello.BootID, OccurredAt: time.Now().UTC(), Deadline: &deadline, TimeoutMS: max(1, time.Until(deadline).Milliseconds()), IdempotencyKey: id, Payload: data}
+	e := bridge.Envelope{ProtocolVersion: s.protocolVersion, SBU: bridgeSBUClientTag, Kind: "request", Type: capability, MessageID: securefs.ID(), RequestID: id, NodeID: nodeID, BootID: s.hello.BootID, OccurredAt: time.Now().UTC(), Deadline: &deadline, TimeoutMS: max(1, time.Until(deadline).Milliseconds()), IdempotencyKey: id, Payload: data}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -605,6 +839,14 @@ func (h *Hub) Status() []NodeStatus {
 			status.Connected = true
 			status.BootID = s.hello.BootID
 			status.Platform = s.hello.Platform
+			status.ProtocolVersion = s.protocolVersion
+			status.MCAPIVersion = s.hello.MCAPIVersion
+			status.AdapterVersion = s.hello.AdapterVersion
+			status.MinecraftVersion = s.hello.MinecraftVersion
+			if len(s.hello.Features) > 0 {
+				status.Features = slices.Clone(s.hello.Features)
+			}
+			status.Compatibility = cloneCompatibility(&s.compat)
 			status.Capabilities = append([]string{}, s.hello.Capabilities...)
 			status.Since = s.since
 			s.mu.Lock()
@@ -613,6 +855,16 @@ func (h *Hub) Status() []NodeStatus {
 				status.Telemetry = &copied
 			}
 			s.mu.Unlock()
+		} else if rej, ok := h.lastRejected[n.ID]; ok {
+			status.Platform = rej.Platform
+			status.ProtocolVersion = rej.ProtocolVersion
+			status.MCAPIVersion = rej.MCAPIVersion
+			status.AdapterVersion = rej.AdapterVersion
+			status.MinecraftVersion = rej.MinecraftVersion
+			status.Compatibility = cloneCompatibility(&rej.Compatibility)
+			status.LastErrorCode = rej.ErrorCode
+			status.LastErrorMessage = rej.ErrorMessage
+			status.LastAttemptAt = rej.AttemptedAt
 		}
 		result = append(result, status)
 	}

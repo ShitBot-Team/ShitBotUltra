@@ -17,6 +17,7 @@ import {
   eventLevelTone,
 } from '@/utils/events';
 import { clone, date, duration } from '@/utils/format';
+import { compatLabel, compatTone, nodeVersionSummary } from '@/utils/compatibility';
 import type {
   AdapterConnection,
   AppContext,
@@ -233,6 +234,12 @@ const connectedAdapters = computed(
 );
 const offlineNodes = computed(() => nodes.value.length - connectedNodes.value);
 const offlineAdapters = computed(() => adapters.value.length - connectedAdapters.value);
+const incompatibleNodes = computed(() =>
+  nodes.value.filter(node => node.compatibility?.status === 'incompatible')
+);
+const outdatedNodes = computed(() =>
+  nodes.value.filter(node => node.compatibility?.status === 'outdated')
+);
 const recentEvents = computed(() =>
   live.value.events.filter(event => event.type !== 'connections').slice(0, 5)
 );
@@ -368,6 +375,28 @@ function navigate(id: string) {
         </a>
       </div>
     </section>
+    <div v-if="incompatibleNodes.length" class="notice error dashboard-alert" role="alert">
+      <p>
+        {{ incompatibleNodes.length }} 个游戏节点因版本不适配被拒绝连接（Core 可能已发生破坏性更新），请前往更新 MC API / 游戏端插件。
+      </p>
+      <div class="actions">
+        <button class="text-link" type="button" @click="navigate('nodes')">
+          查看不兼容节点
+          <AppIcon name="arrow" />
+        </button>
+      </div>
+    </div>
+    <div v-else-if="outdatedNodes.length" class="notice warning dashboard-alert" role="status">
+      <p>
+        {{ outdatedNodes.length }} 个已连接的游戏节点有新版本可用，当前仍可正常运行。
+      </p>
+      <div class="actions">
+        <button class="text-link" type="button" @click="navigate('nodes')">
+          查看版本详情
+          <AppIcon name="arrow" />
+        </button>
+      </div>
+    </div>
     <div v-if="offlineNodes || offlineAdapters" class="notice warning dashboard-alert" role="status">
       <p>
         {{
@@ -412,9 +441,19 @@ function navigate(id: string) {
           <tr v-for="node in visibleNodes" :key="node.id" :title="sampleHint(node)">
             <th scope="row">
               <strong>{{ node.server_id || node.id }}</strong>
-              <small class="muted">{{ [node.network_id, node.id !== node.server_id ? node.id : ''].filter(Boolean).join(' / ') }}</small>
+              <small class="muted">{{ [node.network_id, node.id !== node.server_id ? node.id : '', nodeVersionSummary(node) !== '—' ? nodeVersionSummary(node) : ''].filter(Boolean).join(' / ') }}</small>
             </th>
-            <td><UiStatusBadge :value="node.connected ? 'connected' : 'offline'" /></td>
+            <td>
+              <span class="node-status-badges">
+                <UiStatusBadge :value="node.connected ? 'connected' : 'offline'" />
+                <UiBadge
+                  v-if="node.compatibility && (node.compatibility.status === 'incompatible' || node.compatibility.status === 'outdated' || node.compatibility.status === 'latest')"
+                  :tone="compatTone(node.compatibility.status)"
+                >
+                  {{ compatLabel(node.compatibility.status) }}
+                </UiBadge>
+              </span>
+            </td>
             <td>{{ onlinePlayers(node) }}</td>
             <td>{{ decimalMetric(node.connected ? node.telemetry?.tps : undefined) }}</td>
             <td class="runtime-mspt">{{ decimalMetric(node.connected ? node.telemetry?.mspt : undefined, ' ms') }}</td>
@@ -517,8 +556,12 @@ function navigate(id: string) {
               <div class="telemetry-card-title">
                 <strong>{{ node.id }}</strong>
                 <small>{{ node.network_id }} / {{ node.server_id }} · {{ node.platform || 'Minecraft' }}</small>
+                <small v-if="nodeVersionSummary(node) !== '—'" class="muted">{{ nodeVersionSummary(node) }}</small>
               </div>
               <div class="actions">
+                <UiBadge v-if="node.compatibility" :tone="compatTone(node.compatibility.status)">
+                  {{ compatLabel(node.compatibility.status) }}
+                </UiBadge>
                 <UiStatusBadge :value="node.connected ? 'connected' : 'offline'" />
                 <button
                   type="button"
@@ -919,6 +962,7 @@ function navigate(id: string) {
 .runtime-table td { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .runtime-table tr:last-child td, .runtime-table tr:last-child th[scope='row'] { border-bottom: 0; }
 .runtime-empty, .runtime-note { font-size: 12px; margin: 10px 0 0; }
+.node-status-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 @media (max-width: 560px) {
   .runtime-table .runtime-mspt { display: none; }
   .runtime-table th, .runtime-table td { padding-inline: 3px; }

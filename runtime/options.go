@@ -39,16 +39,25 @@ type Options struct {
 }
 
 type NodeStatus struct {
-	ID             string                    `json:"id"`
-	NetworkID      string                    `json:"network_id"`
-	ServerID       string                    `json:"server_id"`
-	Connected      bool                      `json:"connected"`
-	BootID         string                    `json:"boot_id,omitempty"`
-	Platform       string                    `json:"platform,omitempty"`
-	Capabilities   []string                  `json:"capabilities"`
-	AllowedActions []string                  `json:"allowed_actions"`
-	Since          time.Time                 `json:"since,omitempty"`
-	Telemetry      *bridge.ServerPerformance `json:"telemetry,omitempty"`
+	ID               string                    `json:"id"`
+	NetworkID        string                    `json:"network_id"`
+	ServerID         string                    `json:"server_id"`
+	Connected        bool                      `json:"connected"`
+	BootID           string                    `json:"boot_id,omitempty"`
+	Platform         string                    `json:"platform,omitempty"`
+	ProtocolVersion  int                       `json:"protocol_version,omitempty"`
+	MCAPIVersion     string                    `json:"mc_api_version,omitempty"`
+	AdapterVersion   string                    `json:"adapter_version,omitempty"`
+	MinecraftVersion string                    `json:"minecraft_version,omitempty"`
+	Features         []string                  `json:"features,omitempty"`
+	Compatibility    *bridge.Compatibility     `json:"compatibility,omitempty"`
+	LastErrorCode    string                    `json:"last_error_code,omitempty"`
+	LastErrorMessage string                    `json:"last_error_message,omitempty"`
+	LastAttemptAt    time.Time                 `json:"last_attempt_at,omitempty"`
+	Capabilities     []string                  `json:"capabilities"`
+	AllowedActions   []string                  `json:"allowed_actions"`
+	Since            time.Time                 `json:"since,omitempty"`
+	Telemetry        *bridge.ServerPerformance `json:"telemetry,omitempty"`
 }
 
 type HostMetrics struct {

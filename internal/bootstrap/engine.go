@@ -184,6 +184,20 @@ func New(ctx context.Context, dir string, cfg config.Config, cs *config.Store, d
 		ResolveTargetNodeFor: e.resolvePasswordResetNodeFor,
 	})
 	e.Hub = minecraft.New(ctx, db, cfg.Nodes, tokens, e)
+	e.Hub.SetCompatNotifier(func(ev minecraft.CompatEvent) {
+		eventType := "node.outdated"
+		if ev.Compatibility.Status == bridge.CompatIncompatible {
+			eventType = "node.incompatible"
+		}
+		e.Events.Publish(eventType, ev)
+		if e.logger != nil {
+			if eventType == "node.incompatible" {
+				e.logger.Warn("游戏节点版本不兼容，已拒绝连接", "node", ev.NodeID, "protocol", ev.ProtocolVersion, "mc_api", ev.MCAPIVersion, "adapter", ev.AdapterVersion)
+			} else {
+				e.logger.Info("游戏节点有可用更新", "node", ev.NodeID, "protocol", ev.ProtocolVersion, "mc_api", ev.MCAPIVersion, "latest_mc_api", ev.Compatibility.LatestMCAPIVersion)
+			}
+		}
+	})
 	browserPath := cfg.Rendering.BrowserPath
 	if browserPath != "" {
 		browserPath = config.ResolvePath(dir, browserPath)
@@ -293,6 +307,14 @@ func (e *Engine) SetDesktopToken(token string) {
 	e.adminTokenMu.Lock()
 	defer e.adminTokenMu.Unlock()
 	e.desktopToken = token
+}
+
+// SetCoreVersion forwards the host's Core version string to the Minecraft Bridge hub
+// for handshake version reporting and compatibility evaluation.
+func (e *Engine) SetCoreVersion(version string) {
+	if e.Hub != nil {
+		e.Hub.SetCoreVersion(version)
+	}
 }
 
 func (e *Engine) IsDefaultAdminToken() bool {

@@ -180,6 +180,7 @@ func (r *Runtime) Run(parent context.Context) (runErr error) {
 		return err
 	}
 	defer engine.Close()
+	engine.SetCoreVersion(r.options.Version)
 	if r.options.DesktopToken != "" {
 		engine.SetDesktopToken(r.options.DesktopToken)
 	}
@@ -306,7 +307,27 @@ func (r *Runtime) Status() Status {
 		status.PublicListener = !config.IsLoopbackListen(engine.EffectiveListen())
 		status.Adapters = engine.AdapterStatus()
 		for _, node := range engine.Hub.Status() {
-			status.Nodes = append(status.Nodes, NodeStatus{ID: node.ID, NetworkID: node.NetworkID, ServerID: node.ServerID, Connected: node.Connected, BootID: node.BootID, Platform: node.Platform, Capabilities: node.Capabilities, AllowedActions: node.AllowedActions, Since: node.Since, Telemetry: node.Telemetry})
+			status.Nodes = append(status.Nodes, NodeStatus{
+				ID:               node.ID,
+				NetworkID:        node.NetworkID,
+				ServerID:         node.ServerID,
+				Connected:        node.Connected,
+				BootID:           node.BootID,
+				Platform:         node.Platform,
+				ProtocolVersion:  node.ProtocolVersion,
+				MCAPIVersion:     node.MCAPIVersion,
+				AdapterVersion:   node.AdapterVersion,
+				MinecraftVersion: node.MinecraftVersion,
+				Features:         node.Features,
+				Compatibility:    node.Compatibility,
+				LastErrorCode:    node.LastErrorCode,
+				LastErrorMessage: node.LastErrorMessage,
+				LastAttemptAt:    node.LastAttemptAt,
+				Capabilities:     node.Capabilities,
+				AllowedActions:   node.AllowedActions,
+				Since:            node.Since,
+				Telemetry:        node.Telemetry,
+			})
 		}
 		if hm := engine.LatestHostMetrics(); hm != nil {
 			status.HostMetrics = &HostMetrics{

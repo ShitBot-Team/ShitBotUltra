@@ -7,6 +7,8 @@ export const eventLabels: Record<string, string> = {
   connections: '连接状态快照',
   'node.connected': '游戏节点已上线',
   'node.disconnected': '游戏节点已断开',
+  'node.incompatible': '游戏节点版本不兼容',
+  'node.outdated': '游戏节点版本可更新',
   'adapter.error': '机器人连接异常',
   'config.saved': '配置已保存',
   'tasks.reloaded': '定时任务已重载',
@@ -64,6 +66,7 @@ export function eventLevel(type: string, data?: unknown): EventLevel {
     lower === 'adapter.error' ||
     lower === 'delivery.failed' ||
     lower === 'render.failed' ||
+    lower === 'node.incompatible' ||
     lower.includes('error') ||
     lower.includes('failed')
   ) {
@@ -85,6 +88,7 @@ export function eventLevel(type: string, data?: unknown): EventLevel {
   }
   if (
     lower === 'node.disconnected' ||
+    lower === 'node.outdated' ||
     lower === 'kick.unconfirmed' ||
     lower === 'tasks.paused' ||
     lower.includes('disconnect') ||
@@ -165,6 +169,17 @@ export function eventSummary(event: Pick<AppEvent, 'type' | 'data'>): string {
     }
     case 'core.started':
       return obj.version ? `Core 版本：${shortValue(obj.version)}` : '服务启动完成';
+    case 'node.incompatible':
+    case 'node.outdated': {
+      const compat = asRecord(obj.compatibility);
+      const parts = [
+        shortValue(obj.node_id) && `节点：${shortValue(obj.node_id)}`,
+        shortValue(obj.mc_api_version) && `MC API ${shortValue(obj.mc_api_version)}`,
+        typeof obj.protocol_version === 'number' && `协议 v${obj.protocol_version}`,
+        shortValue(compat?.message),
+      ].filter(Boolean);
+      return parts.join(' · ') || '请检查节点版本兼容性';
+    }
     default:
       break;
   }

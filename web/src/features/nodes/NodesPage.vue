@@ -9,6 +9,8 @@ import UiField from '@/components/UiField.vue';
 import UiSecretField from '@/components/UiSecretField.vue';
 import UiSelect, { type SelectItem } from '@/components/UiSelect.vue';
 import UiTable from '@/components/UiTable.vue';
+import { compatLabel, compatTone, nodeVersionSummary } from '@/utils/compatibility';
+import { safeLink } from '@/utils/format';
 import type {
   AppContext,
   Configuration,
@@ -208,6 +210,22 @@ function toggleGenerateToken(node: NodeRecord): void {
 function formatCapabilities(capabilities?: string[]): string {
   return (capabilities || []).map(id => actionLabels[id] || id).join(' / ') || '—';
 }
+
+function incompatibleNodes(context: AppContext): NodeConnection[] {
+  return context.state.connections.nodes.filter(n => n.compatibility?.status === 'incompatible');
+}
+
+function formatNodeStatusLabel(status?: NodeConnection): string {
+  if (status?.connected) return '在线';
+  if (status?.compatibility?.status === 'incompatible') return '已拒绝（不适配）';
+  return '未连接';
+}
+
+function formatNodeStatusTone(status?: NodeConnection): 'success' | 'danger' | '' {
+  if (status?.connected) return 'success';
+  if (status?.compatibility?.status === 'incompatible') return 'danger';
+  return '';
+}
 </script>
 
 <template>
@@ -229,8 +247,15 @@ function formatCapabilities(capabilities?: string[]): string {
       <td class="cell-nowrap">{{ modeLabel(record.identity_mode) }}</td>
       <td class="cell-nowrap">{{ roleLabel(record) }}</td>
       <td class="cell-nowrap">
-        <UiBadge :tone="findNodeStatus(context, record.id)?.connected ? 'success' : ''">
-          {{ findNodeStatus(context, record.id)?.connected ? '在线' : '未连接' }}
+        <UiBadge :tone="formatNodeStatusTone(findNodeStatus(context, record.id))">
+          {{ formatNodeStatusLabel(findNodeStatus(context, record.id)) }}
+        </UiBadge>
+        <UiBadge
+          v-if="findNodeStatus(context, record.id)?.compatibility"
+          :tone="compatTone(findNodeStatus(context, record.id)?.compatibility?.status)"
+          class="node-compat-tag"
+        >
+          {{ compatLabel(findNodeStatus(context, record.id)?.compatibility?.status) }}
         </UiBadge>
       </td>
     </template>
@@ -327,18 +352,47 @@ function formatCapabilities(capabilities?: string[]): string {
 
     <template #extra="{ context: ctx, view }">
       <UiCard title="当前运行的节点">
+        <div
+          v-if="incompatibleNodes(ctx).length"
+          class="notice error node-compat-alert"
+          role="alert"
+        >
+          <p>
+            有 {{ incompatibleNodes(ctx).length }} 个节点因版本不适配被拒绝连接（可能由于 Core 发生了破坏性更新）。请更新对应游戏端插件 / MC API 后重试。
+          </p>
+        </div>
         <UiTable
           v-if="ctx.state.connections.nodes.length"
-          :headers="['节点', '平台', '连接状态', '游戏端声明的能力']"
+          :headers="['节点', '平台', '连接状态', '连接版本', '兼容性', '游戏端声明的能力']"
           :has-rows="true"
         >
           <tr v-for="node in ctx.state.connections.nodes" :key="node.id">
             <td class="cell-nowrap"><code>{{ node.id }}</code></td>
             <td class="cell-nowrap">{{ node.platform || '—' }}</td>
             <td class="cell-nowrap">
-              <UiBadge :tone="node.connected ? 'success' : ''">
-                {{ node.connected ? '在线' : '离线' }}
+              <UiBadge :tone="formatNodeStatusTone(node)">
+                {{ formatNodeStatusLabel(node) }}
               </UiBadge>
+            </td>
+            <td class="cell-nowrap">{{ nodeVersionSummary(node) }}</td>
+            <td>
+              <div v-if="node.compatibility" class="node-compat-cell">
+                <UiBadge :tone="compatTone(node.compatibility.status)">
+                  {{ compatLabel(node.compatibility.status) }}
+                </UiBadge>
+                <small v-if="node.compatibility.message" class="muted">
+                  {{ node.compatibility.message }}
+                </small>
+                <a
+                  v-if="(node.compatibility.update_required || node.compatibility.update_available) && safeLink(node.compatibility.update_url)"
+                  :href="safeLink(node.compatibility.update_url)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  前往更新
+                </a>
+              </div>
+              <span v-else class="muted">—</span>
             </td>
             <td>{{ formatCapabilities(node.capabilities) }}</td>
           </tr>
@@ -363,4 +417,7 @@ function formatCapabilities(capabilities?: string[]): string {
 
 <style scoped>
 .node-advanced > summary { cursor: pointer; margin-bottom: 8px; font-weight: 600; }
+.node-compat-tag { margin-left: 6px; }
+.node-compat-alert { margin-bottom: 12px; }
+.node-compat-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 </style>

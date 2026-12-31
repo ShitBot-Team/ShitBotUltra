@@ -51,6 +51,8 @@ const templatesLink = safeLink('https://github.com/BaizhouziYou/easybot-image-te
       <dl class="detail-list">
         <dt>Core 版本</dt>
         <dd>{{ formatVersion(context.state.status.version) }}</dd>
+        <dt>Bridge 协议</dt>
+        <dd>v{{ context.state.status.bridge_protocol_version || 1 }}</dd>
         <dt>启动时间</dt>
         <dd>{{ date(context.state.status.started_at) }}</dd>
         <dt>数据库引擎</dt>

@@ -452,6 +452,16 @@ func TestHandshakeValidationAndStatus(t *testing.T) {
 			if err := conn.Write(ctx, websocket.MessageText, tc.raw()); err != nil {
 				t.Fatalf("Write hello failed: %v", err)
 			}
+			if tc.name == "wrong envelope version" {
+				_, rejRaw, rejErr := conn.Read(ctx)
+				if rejErr != nil {
+					t.Fatalf("expected handshake.rejected before close, got %v", rejErr)
+				}
+				var rejEnv bridge.Envelope
+				if err := json.Unmarshal(rejRaw, &rejEnv); err != nil || rejEnv.Kind != "control" || rejEnv.Type != "handshake.rejected" {
+					t.Fatalf("unexpected rejection frame: err=%v raw=%s", err, rejRaw)
+				}
+			}
 			_, _, readErr := conn.Read(ctx)
 			if code := websocket.CloseStatus(readErr); code != websocket.StatusPolicyViolation {
 				t.Fatalf("close status = %d (err=%v), want 1008 PolicyViolation", code, readErr)
@@ -1152,5 +1162,165 @@ func TestBridgeEnvelopeSchemaIncludesSBUAndNewPayloads(t *testing.T) {
 		if err := validate(bad); err == nil {
 			t.Fatalf("expected schema validation failure for sbu=%q", badSBU)
 		}
+	}
+
+	// Validate updated hello, welcome, handshake.rejected, and compat.status envelopes.
+	compat := bridge.EvaluateCompatibility(bridge.Hello{
+		ProtocolVersion:  bridge.Version,
+		MCAPIVersion:     "0.2.0",
+		AdapterVersion:   "1.0.0",
+		NodeID:           "n1",
+		NetworkID:        "main",
+		ServerID:         "srv",
+		Platform:         "paper",
+		MinecraftVersion: "1.21.4",
+		BootID:           "b1",
+	}, "1.0.0")
+	compatEnvelopes := []bridge.Envelope{
+		{
+			ProtocolVersion: bridge.Version, SBU: "sbu-mc-api", Kind: "control", Type: "hello",
+			MessageID: "hc1", NodeID: "n1", BootID: "b1", Sequence: 0, OccurredAt: time.Now().UTC(),
+			Payload: mustRaw(bridge.Hello{
+				ProtocolVersion: bridge.Version, MinProtocolVersion: 1, MaxProtocolVersion: 1,
+				ProtocolVersions: []int{1}, MCAPIVersion: "0.2.0", AdapterVersion: "1.0.0",
+				NodeID: "n1", NetworkID: "main", ServerID: "srv", Platform: "paper",
+				MinecraftVersion: "1.21.4", BootID: "b1", Capabilities: []string{"chat.send"},
+				Features: bridge.KnownFeatures,
+			}),
+		},
+		{
+			ProtocolVersion: bridge.Version, SBU: "sbu-bridge-v1", Kind: "control", Type: "welcome",
+			MessageID: "wc1", NodeID: "n1", BootID: "b1", Sequence: 1, OccurredAt: time.Now().UTC(),
+			Payload: mustRaw(bridge.Welcome{
+				ProtocolVersion: bridge.Version, CoreVersion: "1.0.0",
+				MinProtocolVersion: 1, MaxProtocolVersion: 1,
+				SessionID: "sess-1", ServerTime: time.Now().UTC(),
+				HeartbeatSeconds: 30, MaxMessageBytes: 1 << 20, ResumeSequence: 0, SnapshotRequired: false,
+				Features: bridge.KnownFeatures, Compatibility: &compat,
+			}),
+		},
+		{
+			ProtocolVersion: bridge.Version, SBU: "sbu-bridge-v1", Kind: "control", Type: "handshake.rejected",
+			MessageID: "hr1", NodeID: "n1", BootID: "b1", Sequence: 1, OccurredAt: time.Now().UTC(),
+			Payload: mustRaw(bridge.HandshakeRejected{
+				Code: "INCOMPATIBLE_VERSION", Message: "update required",
+				ClientProtocolVersion: 0, CoreProtocolVersion: 1, MinProtocolVersion: 1, MaxProtocolVersion: 1,
+				Compatibility: compat,
+			}),
+		},
+		{
+			ProtocolVersion: bridge.Version, SBU: "sbu-bridge-v1", Kind: "control", Type: "compat.status",
+			MessageID: "cs1", NodeID: "n1", BootID: "b1", Sequence: 2, OccurredAt: time.Now().UTC(),
+			Payload: mustRaw(bridge.CompatStatusNotice{Compatibility: compat}),
+		},
+	}
+	for i, env := range compatEnvelopes {
+		if err := validate(env); err != nil {
+			t.Fatalf("compat envelope %d (%s/%s) failed schema: %v", i, env.Kind, env.Type, err)
+		}
+	}
+}
+
+func TestVersionCompatibilityHandshakeAndRejection(t *testing.T) {
+	node := testNode("survival", false)
+	h := newStubHandler(nil)
+	hub, srv, _ := setupHub(t, []config.Node{node}, map[string]string{node.ID: "tok-ver"}, h)
+	hub.SetCoreVersion("2.0.0")
+
+	var mu sync.Mutex
+	var compatEvents []CompatEvent
+	hub.SetCompatNotifier(func(ev CompatEvent) {
+		mu.Lock()
+		compatEvents = append(compatEvents, ev)
+		mu.Unlock()
+	})
+
+	// 1. Incompatible MC-API (< MinCompatibleMCAPIVersion) -> handshake.rejected + 1008 + recorded in Status() + rate-limited event.
+	for range 2 {
+		c, resp, err := dialNode(t, srv.URL, node.ID, "tok-ver")
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		if err != nil {
+			t.Fatalf("dialNode failed: %v", err)
+		}
+		hl := defaultHello(node, "boot-old")
+		hl.MCAPIVersion = "0.1.0"
+		writeEnv(t, c, makeHelloEnvelope(node, "boot-old", hl))
+		rejEnv := readEnv(t, c)
+		if rejEnv.Kind != "control" || rejEnv.Type != "handshake.rejected" || rejEnv.Error == nil || rejEnv.Error.Code != "INCOMPATIBLE_VERSION" {
+			_ = c.CloseNow()
+			t.Fatalf("unexpected rejection envelope: %+v", rejEnv)
+		}
+		var rej bridge.HandshakeRejected
+		if err := json.Unmarshal(rejEnv.Payload, &rej); err != nil || !rej.Compatibility.UpdateRequired || rej.Compatibility.Status != bridge.CompatIncompatible {
+			_ = c.CloseNow()
+			t.Fatalf("unexpected HandshakeRejected payload: err=%v rej=%+v", err, rej)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, _, closeErr := c.Read(ctx)
+		cancel()
+		if websocket.CloseStatus(closeErr) != websocket.StatusPolicyViolation {
+			_ = c.CloseNow()
+			t.Fatalf("expected 1008 close after handshake.rejected, got %v", closeErr)
+		}
+		_ = c.CloseNow()
+		waitNodeIdle(t, hub, node.ID)
+	}
+
+	st := hub.Status()[0]
+	if st.Connected || st.MCAPIVersion != "0.1.0" || st.LastErrorCode != "INCOMPATIBLE_VERSION" || st.Compatibility == nil || st.Compatibility.Status != bridge.CompatIncompatible {
+		t.Fatalf("expected rejected version metadata in Status(), got %+v", st)
+	}
+	mu.Lock()
+	eventCount := len(compatEvents)
+	mu.Unlock()
+	if eventCount != 1 {
+		t.Fatalf("expected rate-limited single node.incompatible event, got %d", eventCount)
+	}
+
+	// 2. Compatible latest MC-API clears lastRejected and returns full metadata in welcome & Status().
+	cOk, respOk, err := dialNode(t, srv.URL, node.ID, "tok-ver")
+	if respOk != nil && respOk.Body != nil {
+		_ = respOk.Body.Close()
+	}
+	if err != nil {
+		t.Fatalf("dialNode ok failed: %v", err)
+	}
+	hlOk := defaultHello(node, "boot-ok-ver")
+	hlOk.MCAPIVersion = bridge.LatestMCAPIVersion + "-SNAPSHOT"
+	hlOk.AdapterVersion = "1.2.0"
+	hlOk.MinecraftVersion = "1.21.4"
+	hlOk.Features = []string{"compat.v1", "telemetry.push"}
+	writeEnv(t, cOk, makeHelloEnvelope(node, "boot-ok-ver", hlOk))
+	wEnv := readEnv(t, cOk)
+	var welcome bridge.Welcome
+	if err := json.Unmarshal(wEnv.Payload, &welcome); err != nil {
+		_ = cOk.CloseNow()
+		t.Fatalf("unmarshal welcome failed: %v", err)
+	}
+	if welcome.CoreVersion != "2.0.0" || welcome.Compatibility == nil || welcome.Compatibility.Status != bridge.CompatLatest || len(welcome.Features) == 0 {
+		_ = cOk.CloseNow()
+		t.Fatalf("unexpected welcome version metadata: %+v", welcome)
+	}
+	stOk := hub.Status()[0]
+	if !stOk.Connected || stOk.ProtocolVersion != bridge.Version || stOk.MCAPIVersion != hlOk.MCAPIVersion || stOk.AdapterVersion != "1.2.0" || stOk.MinecraftVersion != "1.21.4" || stOk.LastErrorCode != "" || stOk.Compatibility == nil || stOk.Compatibility.Status != bridge.CompatLatest {
+		_ = cOk.CloseNow()
+		t.Fatalf("unexpected connected version metadata in Status(): %+v", stOk)
+	}
+	_ = cOk.Close(websocket.StatusNormalClosure, "done")
+	waitDisconnected(t, h, "survival:boot-ok-ver")
+
+	// 3. Reconcile removing node clears rejected state cleanly.
+	cRej, _, _ := dialNode(t, srv.URL, node.ID, "tok-ver")
+	hlRej := defaultHello(node, "boot-rej-2")
+	hlRej.MCAPIVersion = "0.0.1"
+	writeEnv(t, cRej, makeHelloEnvelope(node, "boot-rej-2", hlRej))
+	_ = readEnv(t, cRej)
+	_ = cRej.CloseNow()
+	waitNodeIdle(t, hub, node.ID)
+	hub.Reconcile(nil, nil)
+	if len(hub.lastRejected) != 0 {
+		t.Fatalf("expected Reconcile to prune lastRejected, got %+v", hub.lastRejected)
 	}
 }

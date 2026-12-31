@@ -190,6 +190,50 @@
             "const": "control"
           },
           "type": {
+            "const": "handshake.rejected"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/handshake_rejected"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "control"
+          },
+          "type": {
+            "const": "compat.status"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/compat_status"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "control"
+          },
+          "type": {
             "const": "ack"
           }
         }
@@ -815,6 +859,25 @@
         "protocol_version": {
           "const": 1
         },
+        "min_protocol_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_protocol_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "protocol_versions": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "mc_api_version": {
+          "$ref": "#/$defs/id"
+        },
         "adapter_version": {
           "$ref": "#/$defs/id"
         },
@@ -843,6 +906,14 @@
           "items": {
             "$ref": "#/$defs/id"
           }
+        },
+        "features": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
         }
       }
     },
@@ -861,6 +932,17 @@
         "protocol_version": {
           "const": 1
         },
+        "core_version": {
+          "$ref": "#/$defs/id"
+        },
+        "min_protocol_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_protocol_version": {
+          "type": "integer",
+          "minimum": 1
+        },
         "session_id": {
           "$ref": "#/$defs/id"
         },
@@ -869,10 +951,14 @@
           "format": "date-time"
         },
         "heartbeat_seconds": {
-          "const": 20
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 120
         },
         "max_message_bytes": {
-          "const": 3145728
+          "type": "integer",
+          "minimum": 65536,
+          "maximum": 16777216
         },
         "resume_sequence": {
           "type": "integer",
@@ -881,6 +967,147 @@
         },
         "snapshot_required": {
           "type": "boolean"
+        },
+        "features": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "compatibility": {
+          "$ref": "#/$defs/compatibility"
+        }
+      }
+    },
+    "compatibility": {
+      "type": "object",
+      "required": [
+        "status",
+        "core_protocol_version",
+        "min_protocol_version",
+        "max_protocol_version",
+        "update_required",
+        "update_available"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "latest",
+            "compatible",
+            "outdated",
+            "ahead",
+            "incompatible",
+            "unknown"
+          ]
+        },
+        "core_version": {
+          "type": "string"
+        },
+        "core_protocol_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "min_protocol_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_protocol_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "client_protocol_version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "client_mc_api_version": {
+          "type": "string"
+        },
+        "client_adapter_version": {
+          "type": "string"
+        },
+        "min_mc_api_version": {
+          "type": "string"
+        },
+        "latest_mc_api_version": {
+          "type": "string"
+        },
+        "min_adapter_version": {
+          "type": "string"
+        },
+        "latest_adapter_version": {
+          "type": "string"
+        },
+        "update_required": {
+          "type": "boolean"
+        },
+        "update_available": {
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string"
+        },
+        "update_url": {
+          "type": "string"
+        },
+        "features": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        }
+      }
+    },
+    "handshake_rejected": {
+      "type": "object",
+      "required": [
+        "code",
+        "message",
+        "core_protocol_version",
+        "min_protocol_version",
+        "max_protocol_version",
+        "compatibility"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string"
+        },
+        "client_protocol_version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "core_protocol_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "min_protocol_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_protocol_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "compatibility": {
+          "$ref": "#/$defs/compatibility"
+        }
+      }
+    },
+    "compat_status": {
+      "type": "object",
+      "required": [
+        "compatibility"
+      ],
+      "properties": {
+        "compatibility": {
+          "$ref": "#/$defs/compatibility"
         }
       }
     },

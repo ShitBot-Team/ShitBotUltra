@@ -20,6 +20,7 @@ import { coreAPI } from '@/api/core';
 import { usePage } from '@/composables/usePage';
 import { useSettings } from '@/composables/useSettings';
 import { bindingsAPI } from '@/features/bindings/api';
+import { compatLabel, compatTone, nodeVersionSummary } from '@/utils/compatibility';
 import { clone, date } from '@/utils/format';
 import type {
   AppContext,
@@ -596,14 +597,24 @@ function formatBytes(bytes?: number): string {
       <template v-else-if="activeTab === 'nodes'">
         <h3>组内服务器连接</h3>
         <UiTable
-          :headers="['节点 ID', 'ServerID', '状态', '玩家', '内存', 'CPU / TPS']"
+          :headers="['节点 ID', 'ServerID', '状态', '版本 / 兼容性', '玩家', '内存', 'CPU / TPS']"
           :has-rows="(selectedRuntime?.nodes.length ?? 0) > 0"
           no-data="该群组下尚无节点。请前往“服务器管理”添加节点并将网络 ID 设为此群组 ID。"
         >
           <tr v-for="n in selectedRuntime?.nodes || []" :key="n.id">
             <td><strong>{{ n.id }}</strong></td>
             <td>{{ n.server_id }}</td>
-            <td><UiStatusBadge :value="n.connected ? 'connected' : 'offline'" /></td>
+            <td>
+              <UiStatusBadge :value="n.connected ? 'connected' : 'offline'" />
+            </td>
+            <td>
+              <div class="group-node-version">
+                <UiBadge v-if="n.compatibility" :tone="compatTone(n.compatibility.status)">
+                  {{ compatLabel(n.compatibility.status) }}
+                </UiBadge>
+                <small class="muted">{{ nodeVersionSummary(n) }}</small>
+              </div>
+            </td>
             <td>{{ n.telemetry ? `${n.telemetry.online_players} / ${n.telemetry.max_players}` : '—' }}</td>
             <td>{{ n.telemetry?.used_memory_bytes ? formatBytes(n.telemetry.used_memory_bytes) : '—' }}</td>
             <td>
@@ -767,3 +778,7 @@ function formatBytes(bytes?: number): string {
     />
   </PageShell>
 </template>
+
+<style scoped>
+.group-node-version { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+</style>

@@ -36,25 +36,35 @@ type Error struct {
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
 
 type Hello struct {
-	ProtocolVersion  int      `json:"protocol_version"`
-	AdapterVersion   string   `json:"adapter_version"`
-	NodeID           string   `json:"node_id"`
-	NetworkID        string   `json:"network_id"`
-	ServerID         string   `json:"server_id"`
-	Platform         string   `json:"platform"`
-	MinecraftVersion string   `json:"minecraft_version"`
-	BootID           string   `json:"boot_id"`
-	Capabilities     []string `json:"capabilities"`
+	ProtocolVersion    int      `json:"protocol_version"`
+	MinProtocolVersion int      `json:"min_protocol_version,omitempty"`
+	MaxProtocolVersion int      `json:"max_protocol_version,omitempty"`
+	ProtocolVersions   []int    `json:"protocol_versions,omitempty"`
+	MCAPIVersion       string   `json:"mc_api_version,omitempty"`
+	AdapterVersion     string   `json:"adapter_version"`
+	NodeID             string   `json:"node_id"`
+	NetworkID          string   `json:"network_id"`
+	ServerID           string   `json:"server_id"`
+	Platform           string   `json:"platform"`
+	MinecraftVersion   string   `json:"minecraft_version"`
+	BootID             string   `json:"boot_id"`
+	Capabilities       []string `json:"capabilities"`
+	Features           []string `json:"features,omitempty"`
 }
 
 type Welcome struct {
-	ProtocolVersion  int       `json:"protocol_version"`
-	SessionID        string    `json:"session_id"`
-	ServerTime       time.Time `json:"server_time"`
-	HeartbeatSeconds int       `json:"heartbeat_seconds"`
-	MaxMessageBytes  int       `json:"max_message_bytes"`
-	ResumeSequence   uint64    `json:"resume_sequence"`
-	SnapshotRequired bool      `json:"snapshot_required"`
+	ProtocolVersion    int            `json:"protocol_version"`
+	CoreVersion        string         `json:"core_version,omitempty"`
+	MinProtocolVersion int            `json:"min_protocol_version,omitempty"`
+	MaxProtocolVersion int            `json:"max_protocol_version,omitempty"`
+	SessionID          string         `json:"session_id"`
+	ServerTime         time.Time      `json:"server_time"`
+	HeartbeatSeconds   int            `json:"heartbeat_seconds"`
+	MaxMessageBytes    int            `json:"max_message_bytes"`
+	ResumeSequence     uint64         `json:"resume_sequence"`
+	SnapshotRequired   bool           `json:"snapshot_required"`
+	Features           []string       `json:"features,omitempty"`
+	Compatibility      *Compatibility `json:"compatibility,omitempty"`
 }
 
 type Player struct {

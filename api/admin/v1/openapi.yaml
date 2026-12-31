@@ -3029,6 +3029,28 @@ components:
           type: string
         platform:
           type: string
+        protocol_version:
+          type: integer
+          minimum: 1
+        mc_api_version:
+          type: string
+        adapter_version:
+          type: string
+        minecraft_version:
+          type: string
+        features:
+          type: array
+          items:
+            type: string
+        compatibility:
+          $ref: '#/components/schemas/NodeCompatibility'
+        last_error_code:
+          type: string
+        last_error_message:
+          type: string
+        last_attempt_at:
+          type: string
+          format: date-time
         capabilities:
           type: array
           items:
@@ -3050,6 +3072,60 @@ components:
         since:
           type: string
           format: date-time
+    NodeCompatibility:
+      type: object
+      additionalProperties: false
+      required:
+      - status
+      - core_protocol_version
+      - min_protocol_version
+      - max_protocol_version
+      - update_required
+      - update_available
+      properties:
+        status:
+          type: string
+          enum:
+          - latest
+          - compatible
+          - outdated
+          - ahead
+          - incompatible
+          - unknown
+        core_version:
+          type: string
+        core_protocol_version:
+          type: integer
+        min_protocol_version:
+          type: integer
+        max_protocol_version:
+          type: integer
+        client_protocol_version:
+          type: integer
+        client_mc_api_version:
+          type: string
+        client_adapter_version:
+          type: string
+        min_mc_api_version:
+          type: string
+        latest_mc_api_version:
+          type: string
+        min_adapter_version:
+          type: string
+        latest_adapter_version:
+          type: string
+        update_required:
+          type: boolean
+        update_available:
+          type: boolean
+        message:
+          type: string
+        update_url:
+          type: string
+        features:
+          type: array
+          items:
+            type: string
     AdapterConnection:
       type: object
       additionalProperties: false
