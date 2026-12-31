@@ -15,6 +15,7 @@ import UiStatusBadge from '@/components/UiStatusBadge.vue';
 import UiSwitchRow from '@/components/UiSwitchRow.vue';
 import UiTextarea from '@/components/UiTextarea.vue';
 import { usePage } from '@/composables/usePage';
+import { askConfirm } from '@/composables/useConfirm';
 import { useSettings } from '@/composables/useSettings';
 import { useTheme } from '@/composables/useTheme';
 import { configurationAPI } from './api';
@@ -37,6 +38,17 @@ interface SecretResponse extends SecretCreateResult {
 const props = defineProps<{
   context: AppContext;
 }>();
+
+type ConfigTab = 'network' | 'password_reset' | 'database' | 'secrets' | 'appearance' | 'yaml';
+const activeTab = ref<ConfigTab>('network');
+const configTabs: Array<{ id: ConfigTab; label: string }> = [
+  { id: 'network', label: '网络监听与安全' },
+  { id: 'password_reset', label: '密码重置与邮件' },
+  { id: 'database', label: '数据库存储' },
+  { id: 'secrets', label: '凭据管理' },
+  { id: 'appearance', label: '外观显示' },
+  { id: 'yaml', label: '配置原文' },
+];
 
 const theme = useTheme();
 
@@ -296,7 +308,13 @@ async function refreshNetworkAccessState() {
 }
 
 async function load() {
-  if (configDirty.value && !confirm('重新读取将丢弃当前配置草稿。继续？')) return;
+  if (configDirty.value && !(await askConfirm({
+    title: '重新读取配置？',
+    message: '重新读取将丢弃当前未保存的 config.yaml 草稿。确定继续吗？',
+    confirmLabel: '放弃草稿并读取',
+    cancelLabel: '保留草稿',
+    danger: true,
+  }))) return;
   const [doc, status, net] = await Promise.all([
     api.document(),
     core.databaseStatus().catch(() => null),
@@ -436,7 +454,7 @@ async function submitTokenModalAndSaveNetwork() {
       await reloadDoc();
       view.notify(
         res.restart_required
-          ? `已设置强管理员 Token 并切换为「${modeLabel(res.mode)}」，HTTP 监听配置已变更，需重启 Core 宿主切换底层连接。`
+          ? `已设置强管理员 Token 并切换为「${modeLabel(res.mode)}」，HTTP 监听配置已变更，需重启 Core 服务端切换底层连接。`
           : `已设置强管理员 Token 并保存「${modeLabel(res.mode)}」配置。`
       );
     } catch (refreshErr) {
@@ -470,7 +488,7 @@ function saveNetworkAccess() {
     await Promise.all([props.context.refresh(), reloadDoc()]);
     view.notify(
       res.restart_required
-        ? `网络监听配置已保存为「${modeLabel(res.mode)}」，HTTP 监听配置已变更，需重启 Core 宿主切换底层连接。`
+        ? `网络监听配置已保存为「${modeLabel(res.mode)}」，HTTP 监听配置已变更，需重启 Core 服务端切换底层连接。`
         : '网络监听配置已保存。'
     );
   });
@@ -522,7 +540,7 @@ function saveConfig() {
     await refreshNetworkAccessState();
     view.notify(
       result.restart_required
-        ? '配置已保存并备份。HTTP 监听或数据库存储配置已变更，需重启 Core 宿主切换底层连接。'
+        ? '配置已保存并备份。HTTP 监听或数据库存储配置已变更，需重启 Core 服务端切换底层连接。'
         : '配置已保存并备份，运行时配置已立即热更新生效。'
     );
   });
@@ -584,7 +602,13 @@ function toggleWebUI() {
     const enabled = !props.context.state.webui.enabled;
     if (
       !enabled &&
-      !confirm('关闭后刷新页面将无法打开控制台，且该设置会持久化保存；需要通过管理 API（PUT /api/v1/webui）重新开启。继续？')
+      !(await askConfirm({
+        title: '关闭页面服务？',
+        message: '关闭后刷新页面将无法打开控制台，且该设置会持久化保存；需要通过管理接口重新开启。确定继续吗？',
+        confirmLabel: '确认关闭',
+        cancelLabel: '保留开启',
+        danger: true,
+      }))
     ) {
       return;
     }
@@ -708,6 +732,25 @@ async function submitSmtpTest() {
 
 <template>
   <PageShell :task="view.task">
+    <div class="group-tabs config-tabs" role="tablist" aria-label="配置分区">
+      <button
+        v-for="tab in configTabs"
+        :key="tab.id"
+        type="button"
+        role="tab"
+        :aria-selected="activeTab === tab.id"
+        :class="['group-tab', activeTab === tab.id && 'active']"
+        @click="activeTab = tab.id"
+      >
+        {{ tab.label }}
+        <UiBadge
+          v-if="(tab.id === 'network' && networkDirty) || (tab.id === 'password_reset' && prSettings.dirty()) || (tab.id === 'database' && dbSettings.dirty()) || (tab.id === 'yaml' && configDirty)"
+          tone="warning"
+        >未保存</UiBadge>
+      </button>
+    </div>
+
+    <div v-show="activeTab === 'network'">
     <UiCard
       title="网络监听与局域网/公网访问"
       subtitle="配置 WebUI 与管理 API 的监听范围、主机白名单与远程安全策略；本机回环默认免 Token 直连，开放局域网或公网前必须设置自定义管理 Token。"
@@ -772,24 +815,24 @@ async function submitSmtpTest() {
 
       <div class="form-grid">
         <UiField
-          label="监听地址 (listen)"
+          label="监听地址"
           :model-value="netForm.listen"
           placeholder="127.0.0.1:17880 或 0.0.0.0:17880"
-          hint="必须为 IP:端口 格式；loopback 模式使用 127.0.0.1，局域网/公网通常使用 0.0.0.0。"
+          hint="必须为 IP:端口 格式；仅本机模式使用 127.0.0.1，局域网/公网通常使用 0.0.0.0。"
           @update:model-value="v => { netForm.listen = String(v); }"
         />
         <UiField
-          label="允许访问的 Host 白名单 (allowed_hosts)"
+          label="允许访问的 Host 白名单"
           :model-value="netForm.allowedHostsText"
           placeholder="192.168.1.10:17880, panel.example.com"
-          hint="多个条目用逗号或空格分隔；局域网模式留空时将由 Core 自动探测本机局域网地址。"
+          hint="多个条目用逗号或空格分隔；局域网模式留空时将由 Core 服务端自动探测本机局域网地址。"
           @update:model-value="v => { netForm.allowedHostsText = String(v); }"
         />
       </div>
 
       <UiSwitchRow
-        title="允许未配置 TLS 的远程 HTTP 连接 (allow_insecure_remote)"
-        subtitle="当开启局域网或公网监听且未配置 tls_cert / tls_key 时，需开启此选项（推荐仅在受信任内网或前方有 HTTPS 反向代理时使用）。"
+        title="允许未配置 TLS 的远程 HTTP 连接"
+        subtitle="当开启局域网或公网监听且未配置 TLS 证书时，需开启此选项（推荐仅在受信任内网或前方有 HTTPS 反向代理时使用）。"
         :model-value="netForm.allowInsecureRemote"
         :disabled="netForm.mode === 'loopback'"
         @update:model-value="v => { netForm.allowInsecureRemote = v; }"
@@ -802,7 +845,7 @@ async function submitSmtpTest() {
           :disabled="!networkAccess"
           @click="saveNetworkAccess"
         >
-          保存网络监听配置
+          保存配置
         </button>
         <button
           type="button"
@@ -815,6 +858,47 @@ async function submitSmtpTest() {
       </div>
     </UiCard>
 
+    <UiCard title="修改管理员 Token">
+      <p class="muted">
+        更换用于远程登录 WebUI 与 Desktop 的管理 Token（不能为 admin123，至少 8 个字符）。
+      </p>
+      <form @submit.prevent="updateAdminToken">
+        <div class="form-grid">
+          <UiSecretField
+            label="新管理 Token"
+            :model-value="s.adminNewToken"
+            placeholder="输入新 Token 或留空点击右侧随机生成"
+            @update:model-value="v => { s.adminNewToken = String(v); }"
+          >
+            <template #append>
+              <button type="button" @click="generateAdminToken">随机生成</button>
+            </template>
+          </UiSecretField>
+        </div>
+        <div class="actions">
+          <button type="submit" class="primary">更新管理 Token</button>
+        </div>
+      </form>
+      <UiPre
+        v-if="s.latestAdminToken"
+        :value="`新管理 Token（请妥善保存）：${s.latestAdminToken}`"
+      />
+    </UiCard>
+
+    <UiCard title="页面服务">
+      <p class="muted">
+        切换页面服务开关会立即生效，并持久化同步至缓存、数据库与 config.yaml（不影响管理 API）。
+      </p>
+      <div class="actions">
+        <UiStatusBadge :value="context.state.webui.enabled ? 'enabled' : 'disabled'" />
+        <button type="button" @click="toggleWebUI">
+          {{ context.state.webui.enabled ? '关闭页面服务' : '开启页面服务' }}
+        </button>
+      </div>
+    </UiCard>
+    </div>
+
+    <div v-show="activeTab === 'appearance'">
     <UiCard
       title="外观与毛玻璃显示"
       subtitle="个性化深浅色主题与玻璃面板背景模糊强度；仅保存在当前浏览器本地，遵循严格 CSP 策略。"
@@ -857,9 +941,11 @@ async function submitSmtpTest() {
         </label>
       </div>
     </UiCard>
+    </div>
 
+    <div v-show="activeTab === 'password_reset'">
     <UiCard
-      title="密码重置与邮件 (EasyBot)"
+      title="密码重置与邮件"
       subtitle="配置群内自助/管理员重置玩家游戏密码策略、MC 桥接或控制台指令执行方式及 SMTP 邮件投递。"
     >
       <template v-if="prSettings.state.draft">
@@ -890,54 +976,54 @@ async function submitSmtpTest() {
             @update:model-value="v => { prSettings.state.draft!.temporary_password_length = Number(v); }"
           />
           <UiSelect
-            label="默认投递方式 (delivery_mode)"
+            label="默认投递方式"
             :model-value="prSettings.state.draft.delivery_mode || 'auto'"
             :items="[
-              { value: 'auto', label: '自动选择（优先私聊/邮箱）· auto' },
-              { value: 'private_message', label: '仅机器人私聊 · private_message' },
-              { value: 'email', label: '仅 SMTP 邮箱 · email' },
-              { value: 'both', label: '私聊 + 邮箱双发 · both' },
-              { value: 'reply', label: '原会话回复 · reply' },
-              { value: 'admin', label: '仅管理员控制台回显 · admin' },
+              { value: 'auto', label: '自动选择（优先私聊 / 邮箱）' },
+              { value: 'private_message', label: '仅机器人私聊' },
+              { value: 'email', label: '仅 SMTP 邮箱' },
+              { value: 'both', label: '私聊 + 邮箱双发' },
+              { value: 'reply', label: '原会话回复' },
+              { value: 'admin', label: '仅管理员控制台回显' },
             ]"
             @update:model-value="v => { prSettings.state.draft!.delivery_mode = v; }"
           />
           <UiSelect
-            label="执行方式 (execution_mode)"
+            label="执行方式"
             :model-value="prSettings.state.draft.execution_mode || 'bridge'"
             :items="[
-              { value: 'bridge', label: '仅 MC Bridge 直接转发至子服（默认，推荐）· bridge' },
-              { value: 'auto', label: '自动（优先 Bridge，回退指令）· auto' },
-              { value: 'command', label: '仅控制台指令模板（兼容旧版）· command' },
+              { value: 'bridge', label: '直接转发至子服插件（默认，推荐）' },
+              { value: 'auto', label: '自动（优先插件桥接，回退指令）' },
+              { value: 'command', label: '仅控制台指令模板（兼容旧版）' },
             ]"
             @update:model-value="v => { prSettings.state.draft!.execution_mode = v; }"
           />
           <UiField
-            label="控制台指令模板 (command_template)"
+            label="控制台指令模板"
             :model-value="prSettings.state.draft.command_template"
             placeholder="authme password {player} {password}"
             hint="当使用命令模式执行时生效，须包含 {player} 与 {password}。"
             @update:model-value="v => { prSettings.state.draft!.command_template = String(v); }"
           />
           <UiSelect
-            label="指定执行节点 (target_node_id)"
+            label="指定执行节点"
             :model-value="prSettings.state.draft.target_node_id || ''"
             placeholder="自动选择在线支持节点"
             :items="configuredNodes.map(node => ({ value: node.id, label: `${node.id} (${node.network_id})` }))"
-            hint="留空则优先转发至玩家当前在线且支持 password.reset / password.change 的后端子服节点（自动避开代理端）。"
+            hint="留空则优先转发至玩家当前在线且支持改密的后端子服节点（自动避开代理端）。"
             @update:model-value="v => { prSettings.state.draft!.target_node_id = v; }"
           />
         </div>
 
         <div class="form-grid">
           <UiSwitchRow
-            title="允许自定义新密码 (allow_custom_password)"
+            title="允许自定义新密码"
             subtitle="关闭时强制仅允许系统生成随机临时密码。"
             :model-value="prSettings.state.draft.allow_custom_password"
             @update:model-value="v => { prSettings.state.draft!.allow_custom_password = v; }"
           />
           <UiSwitchRow
-            title="要求下次登录强制改密 (require_force_change)"
+            title="要求下次登录强制改密"
             subtitle="若游戏端登录插件支持，下发临时密码后提示玩家尽快修改。"
             :model-value="prSettings.state.draft.require_force_change"
             @update:model-value="v => { prSettings.state.draft!.require_force_change = v; }"
@@ -966,13 +1052,13 @@ async function submitSmtpTest() {
 
           <div class="form-grid">
             <UiField
-              label="SMTP 服务器 (host)"
+              label="SMTP 服务器地址"
               :model-value="prSettings.state.draft.smtp.host"
               placeholder="smtp.qq.com"
               @update:model-value="v => { prSettings.state.draft!.smtp.host = String(v); }"
             />
             <UiField
-              label="端口 (port)"
+              label="端口"
               :model-value="prSettings.state.draft.smtp.port ?? 465"
               type="number"
               :min="1"
@@ -980,7 +1066,7 @@ async function submitSmtpTest() {
               @update:model-value="v => { prSettings.state.draft!.smtp.port = Number(v); }"
             />
             <UiSelect
-              label="加密方式 (security)"
+              label="加密方式"
               :model-value="prSettings.state.draft.smtp.security || 'ssl'"
               :items="[
                 { value: 'ssl', label: 'SSL / SMTPS（推荐，端口 465）' },
@@ -990,35 +1076,36 @@ async function submitSmtpTest() {
               @update:model-value="v => { prSettings.state.draft!.smtp.security = v; }"
             />
             <UiField
-              label="SMTP 登录用户名 (username)"
+              label="SMTP 登录用户名"
               :model-value="prSettings.state.draft.smtp.username"
               placeholder="123456789@qq.com"
               @update:model-value="v => { prSettings.state.draft!.smtp.username = String(v); }"
             />
-            <div class="input-inline">
-              <UiField
-                label="SMTP 授权码 / 密码引用 (password)"
-                :model-value="prSettings.state.draft.smtp.password"
-                placeholder="file:mail.smtp 或 env:SMTP_PASSWORD"
-                hint="必须使用 file:*.smtp 或 env: 引用，支持 16 位 QQ 邮箱授权码。"
-                @update:model-value="v => { prSettings.state.draft!.smtp.password = String(v); }"
-              />
-              <button type="button" @click="openSmtpSecretHelper">创建 .smtp 凭据</button>
-            </div>
             <UiField
-              label="发件人邮箱 (from_address)"
+              label="SMTP 授权码 / 密码引用"
+              :model-value="prSettings.state.draft.smtp.password"
+              placeholder="file:mail.smtp 或 env:SMTP_PASSWORD"
+              hint="必须使用 file:*.smtp 或 env: 引用，支持 16 位 QQ 邮箱授权码。"
+              @update:model-value="v => { prSettings.state.draft!.smtp.password = String(v); }"
+            >
+              <template #append>
+                <button type="button" @click="openSmtpSecretHelper">创建 .smtp 凭据</button>
+              </template>
+            </UiField>
+            <UiField
+              label="发件人邮箱"
               :model-value="prSettings.state.draft.smtp.from_address"
               placeholder="123456789@qq.com"
               @update:model-value="v => { prSettings.state.draft!.smtp.from_address = String(v); }"
             />
             <UiField
-              label="发件人名称 (from_name)"
+              label="发件人名称"
               :model-value="prSettings.state.draft.smtp.from_name"
               placeholder="ShitBotUltra"
               @update:model-value="v => { prSettings.state.draft!.smtp.from_name = String(v); }"
             />
             <UiField
-              label="默认拼接邮箱域名 (recipient_domain)"
+              label="默认拼接邮箱域名"
               :model-value="prSettings.state.draft.smtp.recipient_domain"
               placeholder="qq.com"
               hint="当玩家未单独绑定找回邮箱时，将使用绑定的 QQ 号拼接该域名作为默认收件地址。"
@@ -1027,21 +1114,21 @@ async function submitSmtpTest() {
           </div>
 
           <UiSwitchRow
-            title="允许非加密连接远程 SMTP (allow_insecure_remote)"
-            subtitle="仅当 security 为 none 且连接非本机 SMTP 服务器时需开启。"
+            title="允许非加密连接远程 SMTP"
+            subtitle="仅当加密方式为「不加密」且连接非本机 SMTP 服务器时需开启。"
             :model-value="!!prSettings.state.draft.smtp.allow_insecure_remote"
             @update:model-value="v => { prSettings.state.draft!.smtp.allow_insecure_remote = v; }"
           />
 
           <UiField
-            label="自定义邮件主题模板（可选，subject_template）"
+            label="自定义邮件主题模板（可选）"
             :model-value="prSettings.state.draft.smtp.subject_template || ''"
             placeholder="[ShitBotUltra] 玩家 {player} 的密码重置通知 / Password Reset"
             hint="留空使用默认主题；支持 {player}、{qq}、{email} 占位符，不可包含换行。"
             @update:model-value="v => { prSettings.state.draft!.smtp.subject_template = String(v); }"
           />
           <UiTextarea
-            label="自定义邮件正文模板（可选，body_template）"
+            label="自定义邮件正文模板（可选）"
             :model-value="prSettings.state.draft.smtp.body_template || ''"
             :rows="5"
             placeholder="留空使用内置中英文默认正文模板"
@@ -1055,15 +1142,18 @@ async function submitSmtpTest() {
           :revision="prSettings.state.revision"
           :dirty="prSettings.dirty()"
           :draft="prSettings.state.draft"
+          :busy="view.task.busy"
           @save="savePasswordResetSettings"
-          @reload="view.run(() => prSettings.load())"
+          @reload="view.run(() => prSettings.load(true))"
         />
       </template>
     </UiCard>
+    </div>
 
+    <div v-show="activeTab === 'database'">
     <UiCard title="数据库存储配置">
       <p class="muted">
-        支持 SQLite（内置单文件）、MySQL 8+ 与 PostgreSQL 14+。修改驱动或连接串并保存后需重启 Core 宿主切换底层连接；建议先在下方创建 <code>.dsn</code> 凭据文件（填入 <code>file:db.dsn</code>），避免把数据库密码明文放进 <code>config.yaml</code>。
+        支持 SQLite（内置单文件）、MySQL 8+ 与 PostgreSQL 14+。修改驱动或连接串并保存后，<strong>需要重启 Core 服务端</strong>才会切换底层连接；建议先在「凭据管理」创建 <code>.dsn</code> 凭据文件（填入 <code>file:db.dsn</code>），避免把数据库密码明文放进 <code>config.yaml</code>。
       </p>
       <div v-if="dbStatus" class="actions">
         <UiStatusBadge :value="dbStatus.connected ? 'connected' : 'error'" />
@@ -1120,12 +1210,16 @@ async function submitSmtpTest() {
           :revision="dbSettings.state.revision"
           :dirty="dbSettings.dirty()"
           :draft="dbSettings.state.draft"
+          :busy="view.task.busy"
+          save-hint="保存后需重启 Core 服务端生效。"
           @save="saveDatabaseSettings"
-          @reload="view.run(() => dbSettings.load())"
+          @reload="view.run(() => dbSettings.load(true))"
         />
       </template>
     </UiCard>
+    </div>
 
+    <div v-show="activeTab === 'yaml'">
     <UiCard title="配置原文">
       <p class="muted">
         与各功能表单共用 config.yaml。保存前校验并备份，文件版本冲突时保留当前草稿；可先导出草稿，再重新读取最新配置合并。
@@ -1150,10 +1244,12 @@ async function submitSmtpTest() {
         <button type="button" :disabled="!s.text" @click="exportDraft">导出草稿 YAML</button>
       </div>
     </UiCard>
+    </div>
 
+    <div v-show="activeTab === 'secrets'">
     <UiCard title="创建连接凭据">
       <p class="muted">
-        配置只保存 file: 或 env: 引用。先创建凭据，再把引用填写到服务器、机器人适配器、数据库或 SMTP 表单；已存在的文件不会被覆盖。<code>.dsn</code> / <code>.smtp</code>（或 <code>smtp.*</code>）凭据最少 8 位字符，其余凭据最少 32 位字符。
+        配置只保存 <code>file:</code> 或 <code>env:</code> 引用。先创建凭据，再把引用填写到服务器、机器人适配器、数据库或 SMTP 表单；已存在的文件不会被覆盖。手动填写时：<code>.dsn</code> / <code>.smtp</code>（或 <code>smtp.*</code>）最少 8 位字符，其余凭据最少 32 位字符；留空则自动生成 64 位随机密钥。
       </p>
       <div class="form-grid">
         <UiField
@@ -1164,9 +1260,9 @@ async function submitSmtpTest() {
           @update:model-value="v => { s.secretName = String(v); }"
         />
         <UiSecretField
-          label="凭据内容（留空生成）"
+          label="凭据内容（留空自动生成）"
           :model-value="s.secretValue"
-          :hint="`手动填写时须为 ${isShortSecret ? '8' : '32'}–4096 字符，不能包含换行。`"
+          :hint="`当前文件名规则：手动填写须为 ${isShortSecret ? '8' : '32'}–4096 字符（不含换行），留空自动生成。`"
           @update:model-value="v => { s.secretValue = v; }"
         />
       </div>
@@ -1196,43 +1292,7 @@ async function submitSmtpTest() {
         </div>
       </div>
     </UiCard>
-
-    <UiCard title="页面服务">
-      <p class="muted">
-        切换页面服务开关会立即生效，并持久化同步至缓存、数据库与 config.yaml（不影响管理 API）。
-      </p>
-      <div class="actions">
-        <UiStatusBadge :value="context.state.webui.enabled ? 'enabled' : 'disabled'" />
-        <button type="button" @click="toggleWebUI">
-          {{ context.state.webui.enabled ? '关闭页面服务' : '开启页面服务' }}
-        </button>
-      </div>
-    </UiCard>
-
-    <UiCard title="修改管理员 Token">
-      <p class="muted">
-        更换用于远程登录 WebUI 与 Desktop 的管理 Token（不能为 admin123，至少 8 个字符）。
-      </p>
-      <form @submit.prevent="updateAdminToken">
-        <div class="form-grid">
-          <UiField
-            label="新管理 Token"
-            :model-value="s.adminNewToken"
-            :type="s.revealAdminToken ? 'text' : 'password'"
-            placeholder="输入新 Token 或留空点击右侧随机生成"
-            @update:model-value="v => { s.adminNewToken = String(v); }"
-          />
-          <div class="actions">
-            <button type="button" @click="generateAdminToken">随机生成</button>
-            <button type="submit" class="primary">更新管理 Token</button>
-          </div>
-        </div>
-      </form>
-      <UiPre
-        v-if="s.latestAdminToken"
-        :value="`新管理 Token（请妥善保存）：${s.latestAdminToken}`"
-      />
-    </UiCard>
+    </div>
 
     <UiModal
       v-if="tokenModal.open"
@@ -1267,7 +1327,7 @@ async function submitSmtpTest() {
         />
         <UiField
           v-if="tokenModal.showAllowedHosts"
-          label="允许访问的 Host 白名单 (allowed_hosts) *"
+          label="允许访问的 Host 白名单 *"
           v-model="tokenModal.allowedHostsText"
           placeholder="panel.example.com:17880, 203.0.113.10:17880"
           hint="开启公网访问时必须填写至少一个公网域名或 IP:端口（多个用逗号分隔）。"
@@ -1275,8 +1335,8 @@ async function submitSmtpTest() {
         />
         <UiSwitchRow
           v-if="!networkAccess?.tls_configured"
-          title="允许未配置 TLS 的远程 HTTP 访问 (allow_insecure_remote)"
-          subtitle="未配置 tls_cert / tls_key 时，开启局域网或公网 HTTP 监听需勾选此项。"
+          title="允许未配置 TLS 的远程 HTTP 访问"
+          subtitle="未配置 TLS 证书时，开启局域网或公网 HTTP 监听需勾选此项。"
           :model-value="tokenModal.allowInsecureRemote"
           @update:model-value="v => { tokenModal.allowInsecureRemote = v; }"
         />

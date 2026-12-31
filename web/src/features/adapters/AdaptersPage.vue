@@ -83,6 +83,39 @@ const stateLabels: Record<string, string> = {
   stopped: '已停止',
 };
 
+const capabilityLabels: Record<string, string> = {
+  'message.text': '文本消息',
+  'message.image': '图片消息',
+  'message.mention': '提及(@)',
+  'message.reply': '回复引用',
+  'chat.group': '群聊',
+  'chat.private': '私聊',
+  'chat.channel': '频道',
+  'member.role': '成员角色',
+  'member.kick': '移除成员',
+};
+
+const errorLabels: Record<string, string> = {
+  CONNECTION_LOST: '连接中断',
+  CONNECTION_REFUSED: '连接被拒绝',
+  AUTH_FAILED: '鉴权失败',
+  UNAUTHORIZED: '凭据无效',
+  TIMEOUT: '连接超时',
+  PROTOCOL_ERROR: '协议错误',
+  RATE_LIMITED: '请求过于频繁',
+  IP_NOT_ALLOWED: 'IP 不在白名单',
+};
+
+function formatAdapterCapabilities(items?: string[]): string {
+  if (!items?.length) return '—';
+  return items.map(id => capabilityLabels[id] || id).join(' / ');
+}
+
+function formatAdapterError(code?: string): string {
+  if (!code) return '—';
+  return errorLabels[code] || code;
+}
+
 const localID = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
 const secretRef = /^(?:file:|env:)[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
 
@@ -362,24 +395,24 @@ function validateAdapters(connections: AdapterRecord[]): void {
   <CollectionShell
     :context="context"
     section="connections"
-    title="机器人适配器"
+    title="已配置的适配器"
     singular="适配器"
     modal-size="lg"
-    hint="点击“新建适配器”选择协议卡片并完成配置。保存后立即热更新生效并持久化至缓存与数据库，无需重启 Core。"
+    hint="点击“新建适配器”选择协议卡片并完成配置。保存后立即热更新生效并持久化，无需重启 Core 服务端。"
     :headers="['连接', '协议', '应用 / 账号', '配置', '运行状态']"
     :create="createAdapter"
     :validate="validateAdapters"
   >
     <template #cells="{ record }">
-      <td>{{ record.id }}</td>
-      <td>{{ connectionName(record.type) }}</td>
-      <td>{{ record.account_id || '待填写' }}</td>
-      <td>
+      <td class="cell-nowrap"><code>{{ record.id }}</code></td>
+      <td class="cell-nowrap">{{ connectionName(record.type) }}</td>
+      <td class="cell-nowrap">{{ record.account_id || '待填写' }}</td>
+      <td class="cell-nowrap">
         <UiBadge :tone="record.enabled ? 'success' : ''">
           {{ record.enabled ? '启用' : '停用' }}
         </UiBadge>
       </td>
-      <td>
+      <td class="cell-nowrap">
         <UiBadge :tone="adapterStateTone(findAdapterStatus(context, record.id)?.state)">
           {{ adapterStateLabel(findAdapterStatus(context, record.id)?.state) }}
         </UiBadge>
@@ -434,6 +467,7 @@ function validateAdapters(connections: AdapterRecord[]): void {
         </div>
         <QQOfficialQuickBind
           v-if="qqCreateMode === 'scan'"
+          :active="false"
           @bound="payload => applyQQBindResult(draft, payload, clearError)"
         />
       </div>
@@ -457,23 +491,20 @@ function validateAdapters(connections: AdapterRecord[]): void {
         />
       </div>
 
-      <div class="input-inline">
-        <UiSecretField
-          :label="secretLabel(draft.type)"
-          :model-value="secretDisplayValue(draft)"
-          :readonly="!!draft._generateSecret"
-          :placeholder="secretPlaceholder(draft.type)"
-          hint="支持直接填写 32–4096 字符密钥（自动创建加密凭据文件）、填写 file:/env: 引用。"
-          @update:model-value="value => updateSecret(draft, value)"
-        />
-        <button
-          v-if="draft.type !== 'qq.official' && draft.type !== 'discord'"
-          type="button"
-          @click="toggleGenerateSecret(draft)"
-        >
-          {{ draft._generateSecret ? '取消生成' : '随机生成' }}
-        </button>
-      </div>
+      <UiSecretField
+        :label="secretLabel(draft.type)"
+        :model-value="secretDisplayValue(draft)"
+        :readonly="!!draft._generateSecret"
+        :placeholder="secretPlaceholder(draft.type)"
+        hint="支持直接填写 32–4096 字符密钥（自动创建凭据文件）、填写 file:/env: 引用；选择随机生成时保存后会弹出一次性明文密钥。"
+        @update:model-value="value => updateSecret(draft, value)"
+      >
+        <template v-if="draft.type !== 'qq.official' && draft.type !== 'discord'" #append>
+          <button type="button" @click="toggleGenerateSecret(draft)">
+            {{ draft._generateSecret ? '取消生成' : '随机生成' }}
+          </button>
+        </template>
+      </UiSecretField>
 
       <UiCheckbox
         label="启用此连接"
@@ -620,15 +651,17 @@ function validateAdapters(connections: AdapterRecord[]): void {
           :has-rows="true"
         >
           <tr v-for="item in runtimeAdapters(ctx)" :key="item.id">
-            <td>{{ item.id }}</td>
-            <td>
+            <td class="cell-nowrap"><code>{{ item.id }}</code></td>
+            <td class="cell-nowrap">
               <UiBadge :tone="adapterStateTone(item.state)">
                 {{ stateLabels[item.state] || item.state }}
               </UiBadge>
             </td>
-            <td>{{ (item.capabilities || []).join(' / ') || '—' }}</td>
-            <td>{{ item.dropped || 0 }}</td>
-            <td>{{ item.last_error || '—' }}</td>
+            <td :title="(item.capabilities || []).join(' / ') || undefined">{{ formatAdapterCapabilities(item.capabilities) }}</td>
+            <td class="cell-nowrap">{{ item.dropped || 0 }}</td>
+            <td class="cell-nowrap" :title="item.last_error || undefined">
+              {{ formatAdapterError(item.last_error) }}
+            </td>
           </tr>
         </UiTable>
         <UiEmpty

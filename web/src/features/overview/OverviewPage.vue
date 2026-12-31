@@ -10,6 +10,12 @@ import UiStatusBadge from '@/components/UiStatusBadge.vue';
 import UiTable from '@/components/UiTable.vue';
 import { coreAPI } from '@/api/core';
 import { usePage } from '@/composables/usePage';
+import {
+  eventLabel,
+  eventLevel,
+  eventLevelLabel,
+  eventLevelTone,
+} from '@/utils/events';
 import { clone, date, duration } from '@/utils/format';
 import type {
   AdapterConnection,
@@ -108,34 +114,6 @@ const identityModeNames: Record<string, string> = {
   offline: '离线身份',
   online: '正版身份',
   forwarded: '代理转发身份',
-};
-
-const eventNames: Record<string, string> = {
-  'node.connected': '游戏节点已连接',
-  'node.disconnected': '游戏节点已断开',
-  'adapter.error': '机器人连接异常',
-  'config.saved': '配置已保存',
-  'bindings.changed': '玩家绑定已更新',
-  'blacklist.changed': '黑名单已更新',
-  'players.changed': '玩家状态已更新',
-  'delivery.failed': '消息未确认送达',
-  'kick.unconfirmed': '玩家踢出结果未确认',
-  'update.changed': '更新任务状态变化',
-  'webui.changed': '控制台状态变化',
-  'rendering.browser': 'ChromeHeadlessShell 状态更新',
-  'template.imported': '图片模板已导入',
-  'template.published': '图片模板已发布',
-  'plugin.state': '扩展插件状态变化',
-  'tasks.changed': '定时任务已更新',
-  'tasks.paused': '定时任务调度变化',
-  'import.completed': '数据迁移导入完成',
-  'import.restored': '迁移回滚完成',
-  'conversation.observed': '发现新聊天会话',
-  'render.failed': '图片渲染失败',
-  'password.reset': '玩家密码重置',
-  'admin_token.changed': '管理 Token 已更新',
-  connections: '连接状态已更新',
-  reset: 'WebSocket 实时通道已重新同步',
 };
 
 const summary = ref<Dashboard | null>(null);
@@ -452,6 +430,35 @@ function navigate(id: string) {
       </p>
     </section>
 
+    <section v-if="prefs.showSetup && data && (data.nodes === 0 || data.enabled_adapters === 0)" class="card setup-card">
+      <div class="setup-card-head">
+        <div>
+          <h2>开始连接你的服务器</h2>
+          <p class="muted">完成以下 3 步即可连通游戏服与机器人，保存后立即热更新生效。</p>
+        </div>
+      </div>
+      <div class="step-list">
+        <div
+          v-for="(step, index) in steps"
+          :key="step.route"
+          :class="['setup-step', step.complete && 'complete']"
+        >
+          <strong :aria-label="step.complete ? '已配置' : `步骤 ${index + 1}`">
+            <AppIcon v-if="step.complete" name="check" />
+            <template v-else>{{ index + 1 }}</template>
+          </strong>
+          <div>
+            <h3>{{ step.title }}</h3>
+            <p class="muted">{{ step.text }}</p>
+          </div>
+          <button class="text-link" type="button" @click="navigate(step.route)">
+            {{ step.complete ? '查看设置' : '前往配置' }}
+            <AppIcon name="arrow" />
+          </button>
+        </div>
+      </div>
+    </section>
+
     <details class="overview-details">
       <summary>运行详情</summary>
       <div class="overview-preferences actions">
@@ -609,7 +616,7 @@ function navigate(id: string) {
         </UiEmpty>
       </section>
 
-      <section v-if="prefs.showSetup && data && steps.some(step => !step.complete)" class="card setup-card">
+      <section v-if="prefs.showSetup && data && data.nodes > 0 && data.enabled_adapters > 0 && steps.some(step => !step.complete)" class="card setup-card">
         <div class="card-heading">
           <h2>开始连接你的服务器</h2>
           <p class="muted">配置保存后将立即热更新生效，无需重启 Core。下方步骤以当前运行配置为准。</p>
@@ -811,14 +818,13 @@ function navigate(id: string) {
               <div
                 v-for="(event, index) in recentEvents"
                 :key="event.id ?? index"
-                :class="[
-                  'event-item',
-                  /error|failed|disconnected|unconfirmed/.test(event.type) && 'warning',
-                ]"
+                class="event-item"
               >
-                <span class="event-dot" aria-hidden="true" />
+                <UiBadge :tone="eventLevelTone(eventLevel(event.type, event.data))">
+                  {{ eventLevelLabel(eventLevel(event.type, event.data)) }}
+                </UiBadge>
                 <div>
-                  <strong>{{ eventNames[event.type] || event.type }}</strong>
+                  <strong>{{ eventLabel(event.type, event.data) }}</strong>
                   <small>{{ date(eventTime(event)) }}</small>
                 </div>
               </div>

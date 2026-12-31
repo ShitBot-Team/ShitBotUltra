@@ -7,6 +7,7 @@ import UiBadge from '@/components/UiBadge.vue';
 import UiBanner from '@/components/UiBanner.vue';
 import UiCard from '@/components/UiCard.vue';
 import UiCheckbox from '@/components/UiCheckbox.vue';
+import UiConfirmModal from '@/components/UiConfirmModal.vue';
 import UiEmpty from '@/components/UiEmpty.vue';
 import UiField from '@/components/UiField.vue';
 import UiModal from '@/components/UiModal.vue';
@@ -60,6 +61,8 @@ const blForm = reactive({ player_name: '', reason: '', kick: true });
 const diagnostics = ref<CommandDiagnostic[]>([]);
 const simForm = reactive({ command_name: '', argsText: '', player_name: '', route_id: '' });
 const simResult = ref<CommandSimulationResult | null>(null);
+const confirmDeleteGroupId = ref('');
+const confirmRemoveBlacklistName = ref('');
 
 const view = usePage(props.context, {
   load: () => settings.load(),
@@ -260,9 +263,14 @@ async function confirmCreateGroup() {
   }
 }
 
-async function deleteDraftGroup(id: string) {
+function requestDeleteDraftGroup(id: string) {
   if (view.task.busy) return;
-  if (!confirm(`确认从 server_groups 移除并立即保存群组 ${id}？（若有节点仍引用该群组，需先调整节点）`)) return;
+  confirmDeleteGroupId.value = id;
+}
+
+async function deleteDraftGroup(id: string) {
+  confirmDeleteGroupId.value = '';
+  if (view.task.busy) return;
   const prevDraft = clone(settings.state.draft);
   const prevSelected = selectedGroupId.value;
   settings.state.draft = draftGroups.value.filter(g => g.id !== id);
@@ -305,9 +313,15 @@ function submitBlacklist() {
   });
 }
 
+function requestRemoveBlacklist(name: string) {
+  if (!selectedGroupId.value) return;
+  confirmRemoveBlacklistName.value = name;
+}
+
 function removeBlacklist(name: string) {
+  confirmRemoveBlacklistName.value = '';
   const id = selectedGroupId.value;
-  if (!id || !confirm(`将 ${name} 从群组 ${id} 的黑名单移除？`)) return;
+  if (!id) return;
   void view.run(async () => {
     await api.removeBlacklist(id, name);
     await loadGroupData();
@@ -345,7 +359,7 @@ function formatBytes(bytes?: number): string {
       </p>
 
       <div class="actions">
-        <button type="button" class="primary" @click="openCreateGroup">
+        <button v-if="combinedGroupIds.length" type="button" class="primary" @click="openCreateGroup">
           <AppIcon name="add" :size="16" />
           新建服务器群组
         </button>
@@ -359,8 +373,9 @@ function formatBytes(bytes?: number): string {
         :revision="settings.state.revision"
         :dirty="settings.dirty()"
         :draft="settings.state.draft"
+        :busy="view.task.busy"
         @save="view.run(async () => { const saved = await settings.save(); if (saved) await refreshRuntimeGroups(); })"
-        @reload="view.run(() => settings.load())"
+        @reload="view.run(() => settings.load(true))"
       />
 
       <div v-if="combinedGroupIds.length" class="entity-grid">
@@ -392,7 +407,7 @@ function formatBytes(bytes?: number): string {
               v-if="draftGroups.some(g => g.id === id)"
               type="button"
               class="danger"
-              @click="deleteDraftGroup(id)"
+              @click="requestDeleteDraftGroup(id)"
             >
               移除
             </button>
@@ -554,7 +569,7 @@ function formatBytes(bytes?: number): string {
               <td>{{ entry.reason || '—' }}</td>
               <td>{{ date(entry.created_at) }}</td>
               <td>
-                <button type="button" class="danger" @click="removeBlacklist(entry.player_name)">解封移除</button>
+                <button type="button" class="danger" @click="requestRemoveBlacklist(entry.player_name)">解封移除</button>
               </td>
             </tr>
           </UiTable>
@@ -636,7 +651,7 @@ function formatBytes(bytes?: number): string {
         </UiTable>
 
         <div class="form-section">
-          <h3>命令干跑模拟（不消耗冷却、不真实下发）</h3>
+          <h3>命令试运行（不消耗冷却、不实际写入）</h3>
           <div class="form-grid">
             <UiSelect
               label="选择群组命令"
@@ -726,5 +741,29 @@ function formatBytes(bytes?: number): string {
         </button>
       </template>
     </UiModal>
+
+    <UiConfirmModal
+      v-if="confirmDeleteGroupId"
+      title="移除服务器群组"
+      :message="`确认永久移除服务器群组「${confirmDeleteGroupId}」？移除后将立即保存生效（若仍有节点引用该群组，需先调整节点）。`"
+      confirm-label="永久移除"
+      cancel-label="保留"
+      :danger="true"
+      :busy="view.task.busy"
+      @confirm="deleteDraftGroup(confirmDeleteGroupId)"
+      @cancel="confirmDeleteGroupId = ''"
+    />
+
+    <UiConfirmModal
+      v-if="confirmRemoveBlacklistName"
+      title="解封黑名单玩家"
+      :message="`确认将玩家「${confirmRemoveBlacklistName}」从服务器群组「${selectedGroupId}」的黑名单中移除？`"
+      confirm-label="解封移除"
+      cancel-label="取消"
+      :danger="true"
+      :busy="view.task.busy"
+      @confirm="removeBlacklist(confirmRemoveBlacklistName)"
+      @cancel="confirmRemoveBlacklistName = ''"
+    />
   </PageShell>
 </template>

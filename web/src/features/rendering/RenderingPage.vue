@@ -10,6 +10,7 @@ import UiField from '@/components/UiField.vue';
 import UiSelect from '@/components/UiSelect.vue';
 import UiSwitchRow from '@/components/UiSwitchRow.vue';
 import { usePage } from '@/composables/usePage';
+import { askConfirm } from '@/composables/useConfirm';
 import { useSettings } from '@/composables/useSettings';
 import { date, json } from '@/utils/format';
 import { renderingAPI, type RenderingTemplateSummary } from './api';
@@ -280,7 +281,13 @@ async function probePath(targetPath: string, fillDraft = true) {
 async function applyConfigNow(browserPath: string, browserVersion: string) {
   if (
     settings.dirty() &&
-    !confirm('直接应用将保存浏览器路径和版本并刷新当前草稿，未保存的其它改动会被重置。继续？')
+    !(await askConfirm({
+      title: '应用浏览器配置并刷新？',
+      message: '直接应用将保存浏览器路径和版本并刷新当前草稿，其他未保存改动会被重置。确定继续吗？',
+      confirmLabel: '继续应用',
+      cancelLabel: '取消',
+      danger: true,
+    }))
   ) {
     return;
   }
@@ -314,9 +321,13 @@ function applyCurrentConfig() {
 
 async function uninstallManaged() {
   if (
-    !confirm(
-      '确认卸载 Core 托管的 ChromeHeadlessShell？如果配置文件当前指向该浏览器，将同步清空路径并关闭渲染。'
-    )
+    !(await askConfirm({
+      title: '卸载托管浏览器？',
+      message: '确认卸载 Core 服务端托管的 ChromeHeadlessShell？若当前配置指向该浏览器，将同步清空路径并关闭渲染。',
+      confirmLabel: '确认卸载',
+      cancelLabel: '保留',
+      danger: true,
+    }))
   ) {
     return;
   }
@@ -470,22 +481,23 @@ async function uninstallManaged() {
             />
           </div>
           <template v-else>
-            <div class="input-inline">
-              <UiField
-                label="目标版本号（默认 stable 自动获取最新稳定版）"
-                :model-value="state.version"
-                placeholder="stable 或例如 142.0.7444.59"
-                hint="可保持 stable 一键下载，或先点击右侧获取官方/镜像清单中的具体版本。"
-                @update:model-value="v => { state.version = String(v); }"
-              />
-              <button
-                type="button"
-                :disabled="downloading || !bs.supported"
-                @click="view.run(fetchVersions)"
-              >
-                获取可用版本
-              </button>
-            </div>
+            <UiField
+              label="目标版本号（默认 stable 自动获取最新稳定版）"
+              :model-value="state.version"
+              placeholder="stable 或例如 142.0.7444.59"
+              hint="可保持 stable 一键下载，或先点击右侧获取官方/镜像清单中的具体版本。"
+              @update:model-value="v => { state.version = String(v); }"
+            >
+              <template #append>
+                <button
+                  type="button"
+                  :disabled="downloading || !bs.supported"
+                  @click="view.run(fetchVersions)"
+                >
+                  获取可用版本
+                </button>
+              </template>
+            </UiField>
             <UiSelect
               v-if="state.versions.length"
               :label="`已加载清单（${state.versionsSource} · ${state.versions.length} 个版本）`"
@@ -534,8 +546,9 @@ async function uninstallManaged() {
           :revision="settings.state.revision"
           :dirty="settings.dirty()"
           :draft="settings.state.draft"
+          :busy="view.task.busy"
           @save="view.run(() => settings.save())"
-          @reload="view.run(() => settings.load())"
+          @reload="view.run(() => settings.load(true))"
         />
         <div class="actions">
           <UiBadge :tone="bs.runtime_enabled ? 'success' : ''">
