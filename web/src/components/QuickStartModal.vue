@@ -104,6 +104,9 @@ const savedSummary = reactive({
   botSaved: false,
   botId: '',
   botType: '' as PlatformChoice | '',
+  botToken: '',
+  botTokenRef: '',
+  hasNewBotToken: false,
   groupSaved: false,
   groupId: '',
   nodeSaved: false,
@@ -163,20 +166,28 @@ const isLoopbackListener = computed(() => {
 
 const modalTitle = computed(() => {
   if (stage.value === 'prompt') return '快速开始';
-  if (stage.value === 'done') return '配置完成 · 前往服务器配置 Token';
-  return step.value === 1 ? '快速开始 · 1 / 2 选择机器人平台' : '快速开始 · 2 / 2 创建服务器组与节点';
+  if (stage.value === 'done') return savedSummary.nodeSaved ? '配置完成 · 前往服务器配置 Token' : '配置完成';
+  return step.value === 1 ? '快速开始 · 1 / 2 选择机器人平台' : '快速开始 · 2 / 2 创建服务器群组与节点';
 });
 
 const modalSubtitle = computed(() => {
   if (stage.value === 'prompt') return '几步即可完成聊天平台接入与游戏服务器节点创建。';
-  if (stage.value === 'done') return '所有配置已实时保存并热重载生效，无需重启 Core。';
+  if (stage.value === 'done') return '所有配置已实时保存并热更新生效，无需重启 Core 服务端。';
   return step.value === 1
     ? '选择并填写机器人主要配置，QQ 官方机器人支持扫码一键创建。'
-    : '新建服务器组或直接创建服务器节点，保存后立即展示一次性桥接 Token。';
+    : '新建服务器群组或接入已有群组，保存后立即展示一次性桥接 Token。';
+});
+
+const enteredFromPrompt = ref(props.initialMode === 'prompt');
+
+const step2SubmitLabel = computed(() => {
+  if (busy.value) return '正在保存…';
+  if (!server.enabled) return '保存机器人配置';
+  return server.generateToken ? '保存配置并生成 Token' : '保存配置';
 });
 
 const modalDismissible = computed(() => {
-  if (stage.value === 'done' && savedSummary.hasNewToken) return false;
+  if (stage.value === 'done' && (savedSummary.hasNewToken || savedSummary.hasNewBotToken)) return false;
   return true;
 });
 
@@ -447,10 +458,16 @@ async function saveAll() {
   busy.value = true;
   try {
     let botTokenRef = bot.tokenRef.trim();
+    let botTokenPlain = '';
+    let hasNewBotToken = false;
     if (bot.platform !== 'skip' && !botTokenRef) {
       const secretInput = bot.generateSecret ? '' : bot.rawSecret.trim();
       const created = await ensureSecret(cachedBotSecret, bot.id.trim(), secretInput);
       botTokenRef = created.reference;
+      if (bot.generateSecret && created.value) {
+        botTokenPlain = created.value;
+        hasNewBotToken = true;
+      }
     }
 
     let nodeTokenRef = '';
@@ -562,6 +579,9 @@ async function saveAll() {
           botSaved: bot.platform !== 'skip',
           botId: bot.id.trim(),
           botType: bot.platform !== 'skip' ? bot.platform : '',
+          botToken: botTokenPlain,
+          botTokenRef,
+          hasNewBotToken,
           groupSaved: groupCreated,
           groupId: targetNetworkId,
           nodeSaved: server.enabled,
@@ -607,13 +627,20 @@ async function copyText(field: string, value: string) {
   }
 }
 
+function identityModeLabel(mode?: string): string {
+  if (mode === 'online') return '正版验证';
+  if (mode === 'forwarded') return '代理转发';
+  if (mode === 'offline') return '离线模式';
+  return mode || '—';
+}
+
 function finish(routeId?: string) {
   emit('close');
   if (routeId) emit('navigate', routeId);
 }
 
 function onModalClose() {
-  if (stage.value === 'done' && savedSummary.hasNewToken) return;
+  if (stage.value === 'done' && (savedSummary.hasNewToken || savedSummary.hasNewBotToken)) return;
   if (stage.value === 'prompt' && dontShowAgain.value) setDismissed(true);
   emit('close');
 }
@@ -712,6 +739,7 @@ onMounted(() => {
 
             <QQOfficialQuickBind
               v-if="bot.qqMode === 'scan'"
+              :active="false"
               @bound="onQQBound"
             />
 
@@ -742,28 +770,29 @@ onMounted(() => {
               placeholder="ws://127.0.0.1:3001"
               @update:model-value="val => (bot.endpoint = String(val))"
             />
-            <div class="input-inline">
-              <UiSecretField
-                label="Access Token / 凭据引用 *"
-                :model-value="bot.generateSecret ? '（保存时自动生成 64 位随机密钥）' : (bot.rawSecret || bot.tokenRef)"
-                :readonly="bot.generateSecret"
-                placeholder="粘贴 32 位以上密钥，或点击右侧随机生成"
-                @update:model-value="val => {
-                  bot.generateSecret = false;
-                  const t = val.trim();
-                  if (t.startsWith('file:') || t.startsWith('env:') || !t) {
-                    bot.tokenRef = t;
-                    bot.rawSecret = '';
-                  } else {
-                    bot.tokenRef = '';
-                    bot.rawSecret = t;
-                  }
-                }"
-              />
-              <button type="button" @click="bot.generateSecret = !bot.generateSecret; bot.rawSecret = ''">
-                {{ bot.generateSecret ? '改为手填' : '随机生成' }}
-              </button>
-            </div>
+            <UiSecretField
+              label="Access Token / 凭据引用 *"
+              :model-value="bot.generateSecret ? '（保存时自动生成 64 位随机密钥）' : (bot.rawSecret || bot.tokenRef)"
+              :readonly="bot.generateSecret"
+              placeholder="粘贴 32 位以上密钥，或点击右侧随机生成"
+              @update:model-value="val => {
+                bot.generateSecret = false;
+                const t = val.trim();
+                if (t.startsWith('file:') || t.startsWith('env:') || !t) {
+                  bot.tokenRef = t;
+                  bot.rawSecret = '';
+                } else {
+                  bot.tokenRef = '';
+                  bot.rawSecret = t;
+                }
+              }"
+            >
+              <template #append>
+                <button type="button" @click="bot.generateSecret = !bot.generateSecret; bot.rawSecret = ''">
+                  {{ bot.generateSecret ? '改为手填' : '随机生成' }}
+                </button>
+              </template>
+            </UiSecretField>
             <UiCheckbox
               v-model="bot.allowInsecureRemote"
               label="允许远程明文连接（ws://，连接局域网或非本机协议端时需开启）"
@@ -795,6 +824,17 @@ onMounted(() => {
       <div v-else class="quickstart-body">
         <UiCheckbox v-model="server.enabled" label="同时创建游戏服务器节点" />
 
+        <div v-if="!server.enabled" class="notice">
+          <strong>{{ bot.platform === 'skip' ? '请至少选择一项配置' : '本次仅保存机器人配置' }}</strong>
+          <p>
+            {{
+              bot.platform === 'skip'
+                ? '你已跳过机器人配置且未勾选创建游戏服务器节点，请勾选上方选项或返回上一步选择机器人平台。'
+                : '将跳过创建服务器群组与节点，后续可随时在「服务器群组」和「服务器管理」中添加。'
+            }}
+          </p>
+        </div>
+
         <template v-if="server.enabled">
           <div class="group-tabs">
             <button
@@ -802,7 +842,7 @@ onMounted(() => {
               :class="['group-tab', server.groupMode === 'new' && 'active']"
               @click="onGroupModeChange('new')"
             >
-              新建服务器组并创建服务器
+              新建服务器群组
             </button>
             <button
               v-if="existingGroupChoices.length > 0"
@@ -810,7 +850,7 @@ onMounted(() => {
               :class="['group-tab', server.groupMode === 'existing' && 'active']"
               @click="onGroupModeChange('existing')"
             >
-              加入已有服务器组
+              加入已有群组
             </button>
             <button
               v-if="existingGroups.length === 0"
@@ -818,19 +858,20 @@ onMounted(() => {
               :class="['group-tab', server.groupMode === 'none' && 'active']"
               @click="onGroupModeChange('none')"
             >
-              直接创建服务器
+              不显式建组
             </button>
           </div>
 
           <div v-if="server.groupMode === 'new'" class="form-grid">
             <UiField
-              label="服务器组 ID *"
+              label="服务器群组标识 *"
               :model-value="server.groupId"
               placeholder="main"
+              hint="仅支持字母、数字、点、下划线和短横线。"
               @update:model-value="val => (server.groupId = String(val))"
             />
             <UiField
-              label="服务器组名称"
+              label="服务器群组名称"
               :model-value="server.groupName"
               placeholder="主服"
               @update:model-value="val => (server.groupName = String(val))"
@@ -850,7 +891,7 @@ onMounted(() => {
 
           <div v-else-if="server.groupMode === 'existing'" class="form-grid">
             <UiSelect
-              label="选择已有服务器组 *"
+              label="选择已有服务器群组 *"
               :model-value="server.existingGroupId"
               :items="existingGroupChoices.map(g => ({ value: g.id, label: g.label }))"
               @update:model-value="val => onExistingGroupSelect(String(val))"
@@ -859,15 +900,16 @@ onMounted(() => {
               label="继承的验证模式"
               :model-value="effectiveIdentityMode"
               :readonly="true"
-              hint="同一服务器组下的节点必须使用相同的身份模式。"
+              hint="同一服务器群组下的节点必须使用相同的验证模式。"
             />
           </div>
 
           <div v-else class="form-grid">
             <UiField
-              label="所属网络 ID（network_id）*"
+              label="所属群组标识 *"
               :model-value="server.groupId"
               placeholder="main"
+              hint="对应节点配置中的 network_id。"
               @update:model-value="val => (server.groupId = String(val))"
             />
             <UiSelect
@@ -884,38 +926,41 @@ onMounted(() => {
 
           <div class="form-grid">
             <UiField
-              label="节点 ID（node_id）*"
+              label="节点标识 *"
               :model-value="server.nodeId"
               placeholder="survival"
+              hint="填写到游戏端插件的 node_id。"
               @update:model-value="val => (server.nodeId = String(val))"
             />
             <UiField
-              label="子服 ID（server_id）*"
+              label="子服标识 *"
               :model-value="server.serverId"
               placeholder="survival"
+              hint="填写到游戏端插件的 server_id。"
               @update:model-value="val => (server.serverId = String(val))"
             />
           </div>
 
-          <div class="input-inline">
-            <UiSecretField
-              label="节点桥接 Token *"
-              :model-value="server.generateToken ? '（保存后将自动生成 64 位随机 Token 并一次性展示）' : server.rawToken"
-              :readonly="server.generateToken"
-              placeholder="输入 32 位以上自定义 Token 或 file:/env: 引用"
-              @update:model-value="val => { server.generateToken = false; server.rawToken = val; }"
-            />
-            <button type="button" @click="server.generateToken = !server.generateToken; server.rawToken = ''">
-              {{ server.generateToken ? '改为手填' : '随机生成' }}
-            </button>
-          </div>
+          <UiSecretField
+            label="节点桥接 Token *"
+            :model-value="server.generateToken ? '（保存后将自动生成 64 位随机 Token 并一次性展示）' : server.rawToken"
+            :readonly="server.generateToken"
+            placeholder="输入 32 位以上自定义 Token 或 file:/env: 引用"
+            @update:model-value="val => { server.generateToken = false; server.rawToken = val; }"
+          >
+            <template #append>
+              <button type="button" @click="server.generateToken = !server.generateToken; server.rawToken = ''">
+                {{ server.generateToken ? '改为手填' : '随机生成' }}
+              </button>
+            </template>
+          </UiSecretField>
 
           <div class="choice-list">
-            <UiCheckbox v-model="server.loginGate" label="启用登录门控（login_gate）" />
+            <UiCheckbox v-model="server.loginGate" label="启用登录准入检查（拦截未绑定/黑名单玩家）" />
             <UiCheckbox
               v-model="server.sessionAuthority"
               :disabled="effectiveAuthorityLocked"
-              :label="effectiveAuthorityLocked ? '会话主节点（该组已存在主节点）' : '设为会话主节点（session_authority）'"
+              :label="effectiveAuthorityLocked ? '设为会话主节点（该群组已存在主节点）' : '设为会话主节点（负责同步全组在线玩家）'"
             />
           </div>
         </template>
@@ -927,25 +972,46 @@ onMounted(() => {
         <div class="notice">
           <strong>保存成功</strong>
           <p>
-            <span v-if="savedSummary.botSaved">机器人 <code>{{ savedSummary.botId }}</code> 已保存并热重载；</span>
-            <span v-if="savedSummary.groupSaved">服务器组 <code>{{ savedSummary.groupId }}</code> 已创建；</span>
+            <span v-if="savedSummary.botSaved">机器人 <code>{{ savedSummary.botId }}</code> 已保存并热更新生效；</span>
+            <span v-if="savedSummary.groupSaved">服务器群组 <code>{{ savedSummary.groupId }}</code> 已创建；</span>
             <span v-if="savedSummary.nodeSaved">服务器节点 <code>{{ savedSummary.nodeId }}</code> 已创建。</span>
           </p>
+        </div>
+
+        <div v-if="savedSummary.botSaved && savedSummary.hasNewBotToken" class="quickstart-token-card">
+          <div class="quickstart-token-head">
+            <strong>请将以下 Access Token 填入 OneBot 协议端</strong>
+            <UiBadge tone="warning">密钥仅展示这一次</UiBadge>
+          </div>
+          <div class="quickstart-kv-list">
+            <div class="quickstart-kv-row">
+              <span>凭据引用</span>
+              <code>{{ savedSummary.botTokenRef }}</code>
+            </div>
+            <div class="quickstart-kv-row quickstart-token-highlight">
+              <span>Access Token（明文）</span>
+              <code class="generated-password-code">{{ savedSummary.botToken }}</code>
+              <button type="button" class="primary" @click="copyText('botToken', savedSummary.botToken)">
+                <AppIcon name="copy" :size="14" />
+                {{ copiedField === 'botToken' ? '已复制' : '复制 Token' }}
+              </button>
+            </div>
+          </div>
         </div>
 
         <div v-if="savedSummary.nodeSaved" class="quickstart-token-card">
           <div class="quickstart-token-head">
             <strong>请前往游戏服务器配置以下连接参数</strong>
-            <UiBadge v-if="savedSummary.hasNewToken" tone="warning">Token 仅展示这一次</UiBadge>
+            <UiBadge v-if="savedSummary.hasNewToken" tone="warning">密钥仅展示这一次</UiBadge>
           </div>
 
           <p v-if="isLoopbackListener" class="notice warning">
-            检测到当前 Core 监听本机回环地址。若游戏服务器部署在另一台主机或公网，请前往「配置」页切换为局域网/公网监听地址，并使用可达的 <code>ws://</code> / <code>wss://</code> 地址。
+            检测到当前 Core 监听本机回环地址。若游戏服务器部署在另一台主机或公网，请前往「配置与凭据 → 网络监听与安全」切换为局域网/公网监听地址，并使用可达的 <code>ws://</code> / <code>wss://</code> 地址。
           </p>
 
           <div class="quickstart-kv-list">
             <div class="quickstart-kv-row">
-              <span>Bridge WebSocket 地址</span>
+              <span>游戏服连接地址</span>
               <code>{{ bridgeEndpoint }}</code>
               <button type="button" @click="copyText('endpoint', bridgeEndpoint)">
                 <AppIcon name="copy" :size="14" />
@@ -953,7 +1019,7 @@ onMounted(() => {
               </button>
             </div>
             <div class="quickstart-kv-row">
-              <span>node_id</span>
+              <span>节点标识</span>
               <code>{{ savedSummary.nodeId }}</code>
               <button type="button" @click="copyText('nodeId', savedSummary.nodeId)">
                 <AppIcon name="copy" :size="14" />
@@ -961,7 +1027,7 @@ onMounted(() => {
               </button>
             </div>
             <div class="quickstart-kv-row">
-              <span>network_id</span>
+              <span>所属群组</span>
               <code>{{ savedSummary.networkId }}</code>
               <button type="button" @click="copyText('networkId', savedSummary.networkId)">
                 <AppIcon name="copy" :size="14" />
@@ -969,23 +1035,24 @@ onMounted(() => {
               </button>
             </div>
             <div class="quickstart-kv-row">
-              <span>server_id / identity_mode</span>
-              <code>{{ savedSummary.serverId }} / {{ savedSummary.identityMode }}</code>
+              <span>子服标识 / 验证模式</span>
+              <code>{{ savedSummary.serverId }} / {{ identityModeLabel(savedSummary.identityMode) }}</code>
             </div>
             <div class="quickstart-kv-row">
-              <span>认证请求头</span>
-              <code>X-SBU-Client: sbu-bridge-v1 · X-SBU-Node-ID: {{ savedSummary.nodeId }} · Authorization: Bearer &lt;token&gt;</code>
+              <span>插件认证信息</span>
+              <code>X-SBU-Client: sbu-bridge-v1 · X-SBU-Node-ID: {{ savedSummary.nodeId }} · Authorization: Bearer &lt;密钥&gt;</code>
+              <small class="muted quickstart-kv-note">一般游戏端插件只需填写上方的连接地址、节点标识和连接密钥即可；自定义客户端按此请求头鉴权。</small>
             </div>
             <div v-if="savedSummary.hasNewToken" class="quickstart-kv-row quickstart-token-highlight">
-              <span>Bridge Token（明文）</span>
+              <span>连接密钥（明文）</span>
               <code class="generated-password-code">{{ savedSummary.bridgeToken }}</code>
               <button type="button" class="primary" @click="copyText('token', savedSummary.bridgeToken)">
                 <AppIcon name="copy" :size="14" />
-                {{ copiedField === 'token' ? '已复制' : '复制 Token' }}
+                {{ copiedField === 'token' ? '已复制' : '复制密钥' }}
               </button>
             </div>
             <div v-else class="quickstart-kv-row">
-              <span>Bridge Token 凭据引用</span>
+              <span>连接密钥引用</span>
               <code>{{ savedSummary.bridgeTokenRef }}</code>
             </div>
           </div>
@@ -1009,6 +1076,14 @@ onMounted(() => {
       </template>
 
       <template v-else-if="stage === 'wizard'">
+        <button
+          v-if="step === 1 && enteredFromPrompt"
+          type="button"
+          :disabled="busy"
+          @click="stage = 'prompt'; error = ''"
+        >
+          返回
+        </button>
         <button type="button" :disabled="busy" @click="step === 1 ? emit('close') : (step = 1)">
           {{ step === 1 ? '取消' : '上一步' }}
         </button>
@@ -1025,10 +1100,10 @@ onMounted(() => {
           v-else
           type="button"
           class="primary"
-          :disabled="loading || busy"
+          :disabled="loading || busy || (!server.enabled && bot.platform === 'skip')"
           @click="saveAll"
         >
-          {{ busy ? '正在保存…' : '保存配置并生成 Token' }}
+          {{ step2SubmitLabel }}
         </button>
       </template>
 

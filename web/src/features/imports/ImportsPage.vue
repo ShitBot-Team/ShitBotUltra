@@ -12,6 +12,7 @@ import UiSelect from '@/components/UiSelect.vue';
 import UiTable from '@/components/UiTable.vue';
 import UiUpload from '@/components/UiUpload.vue';
 import { usePage } from '@/composables/usePage';
+import { askConfirm } from '@/composables/useConfirm';
 import { date, downloadJSON } from '@/utils/format';
 import {
   importsAPI,
@@ -200,7 +201,13 @@ function onUploadFiles(files: File[]) {
 
 function removeSource(item: ImportSourceEntry) {
   view.run(async () => {
-    if (!confirm('删除这个导入暂存副本？原始文件不受影响。')) return;
+    if (!(await askConfirm({
+      title: '删除导入暂存副本？',
+      message: `确认删除暂存副本「${item.label}」？本地原始文件不受影响。`,
+      confirmLabel: '删除副本',
+      cancelLabel: '保留',
+      danger: true,
+    }))) return;
     await api.remove(item.id);
     s.sources = s.sources.filter(source => source.id !== item.id);
     for (const id of Array.from(s.excluded)) {
@@ -272,7 +279,12 @@ function commitImport() {
       throw new Error('预览已过期，请重新生成');
     }
     if (
-      !confirm('确认按当前预览新增 ' + report.added + ' 条记录？Core 会先备份目标数据库。')
+      !(await askConfirm({
+        title: '提交导入预览？',
+        message: `确认按当前预览新增 ${report.added} 条记录？Core 服务端会先自动备份目标数据库。`,
+        confirmLabel: '确认提交',
+        cancelLabel: '取消',
+      }))
     ) {
       return;
     }
@@ -286,7 +298,13 @@ function restoreImport() {
   if (!report) return;
   view.run(async () => {
     if (
-      !confirm('撤销此任务新增且尚未被后续业务修改的记录？发生冲突时整批取消。')
+      !(await askConfirm({
+        title: '撤销此导入任务？',
+        message: '将撤销本任务新增且尚未被后续业务修改的记录；若发生冲突则整批取消。',
+        confirmLabel: '确认撤销',
+        cancelLabel: '取消',
+        danger: true,
+      }))
     ) {
       return;
     }
@@ -318,6 +336,7 @@ function restoreImport() {
       />
 
       <UiTable
+        v-if="s.sources.length"
         :headers="['选择', '源文件', '大小', '目标网络', '操作']"
         :has-rows="s.sources.length > 0"
       >

@@ -11,6 +11,7 @@ import UiTable from '@/components/UiTable.vue';
 import UiTextarea from '@/components/UiTextarea.vue';
 import UiUpload from '@/components/UiUpload.vue';
 import { usePage } from '@/composables/usePage';
+import { askConfirm } from '@/composables/useConfirm';
 import { clone, date, json, safeLink } from '@/utils/format';
 import { pluginsAPI, type PluginRecord } from './api';
 import type { AppContext, Grant, RenderResult } from '@/types/api';
@@ -136,7 +137,13 @@ async function load() {
 }
 
 async function choosePlugin(id: string) {
-  if (dirty() && !confirm('重新读取或切换插件会丢弃未保存的配置与授权。继续？')) return;
+  if (dirty() && !(await askConfirm({
+    title: '放弃未保存的插件修改？',
+    message: '重新读取或切换插件会丢弃未保存的配置与授权。确定继续吗？',
+    confirmLabel: '放弃并切换',
+    cancelLabel: '继续编辑',
+    danger: true,
+  }))) return;
   const plugin = await api.get(id);
   s.plugin = plugin;
   s.version = plugin.active_revision || plugin.versions.at(-1)?.revision || '';
@@ -181,7 +188,13 @@ function handleImport(files: File[]) {
     const file = files[0];
     if (!file) return;
     if (file.size > 64 * 1024 * 1024) throw new Error('插件包不能超过 64 MiB');
-    if (dirty() && !confirm('导入后需要重新读取插件。继续并放弃当前未保存的配置与授权？')) return;
+    if (dirty() && !(await askConfirm({
+      title: '放弃未保存的插件修改？',
+      message: '导入后需要重新读取插件，当前未保存的配置与授权会被放弃。确定继续吗？',
+      confirmLabel: '放弃并导入',
+      cancelLabel: '取消',
+      danger: true,
+    }))) return;
     const result = await api.import(file);
     await load();
     // The explicit decision above covers a replacement of this draft.
@@ -218,7 +231,13 @@ function disablePlugin() {
 function removePlugin() {
   view.run(async () => {
     if (!s.plugin) return;
-    if (!confirm(`卸载 ${s.plugin.id} 的插件包？插件数据和最后配置会保留。`)) return;
+    if (!(await askConfirm({
+      title: `卸载插件「${s.plugin.id}」？`,
+      message: '将移除该插件包文件，插件数据与最后配置会保留。',
+      confirmLabel: '确认卸载',
+      cancelLabel: '保留',
+      danger: true,
+    }))) return;
     await api.remove(s.plugin.id, s.plugin.revision);
     s.plugin = null;
     await load();

@@ -13,6 +13,7 @@ import UiSwitchRow from '@/components/UiSwitchRow.vue';
 import UiTable from '@/components/UiTable.vue';
 import UiTextarea from '@/components/UiTextarea.vue';
 import type { usePage } from '@/composables/usePage';
+import { askConfirm } from '@/composables/useConfirm';
 import { date } from '@/utils/format';
 import { tasksAPI } from './api';
 import type {
@@ -315,16 +316,25 @@ async function runActive(view: PageView) {
     const latest = await api.runs(item.config.id, 1, 0);
     if (latest.items?.[0]?.status === 'unknown' && state.acknowledgedUnknownRunID !== latest.items[0].id) {
       if (
-        !confirm(
-          '该任务最近一次执行结果未知。请先在目标端核实；只有确认没有产生副作用后，才能继续执行。你已核实吗？'
-        )
+        !(await askConfirm({
+          title: '核实上次未知结果',
+          message: '该任务最近一次执行结果未知。请先在目标端核实无副作用后，再继续执行。你已核实吗？',
+          confirmLabel: '已核实，继续',
+          cancelLabel: '暂不执行',
+          danger: true,
+        }))
       ) {
         return;
       }
       state.acknowledgedUnknownRunID = latest.items[0].id;
     }
 
-    if (!confirm(`立即执行“${item.config.name}”？\n此操作不会修改下一次定时时点，且不会自动重试。`)) {
+    if (!(await askConfirm({
+      title: `立即执行「${item.config.name}」？`,
+      message: '此操作不会移动下一次定时时点，且失败不会自动重试。',
+      confirmLabel: '立即执行',
+      cancelLabel: '取消',
+    }))) {
       return;
     }
 
@@ -371,7 +381,7 @@ async function queryPending(view: PageView) {
   });
 }
 
-function acknowledgeUnknown(view: PageView) {
+async function acknowledgeUnknown(view: PageView) {
   if (
     !state.pendingRunID ||
     state.selectedRun?.id !== state.pendingRunID ||
@@ -380,9 +390,13 @@ function acknowledgeUnknown(view: PageView) {
     return;
   }
   if (
-    !confirm(
-      '请确认你已经在目标端核实这次执行结果，并确认继续操作不会造成重复副作用。解除限制后可以再次手动执行。'
-    )
+    !(await askConfirm({
+      title: '解除未知结果限制？',
+      message: '请确认你已经在目标端核实该次执行结果，继续操作不会造成重复副作用。',
+      confirmLabel: '确认解除',
+      cancelLabel: '取消',
+      danger: true,
+    }))
   ) {
     return;
   }
@@ -616,7 +630,7 @@ async function changePage(view: PageView, nextOffset: number) {
           </div>
 
           <p class="muted">
-            运行配置版本（revision）：<code>{{ state.snapshot.revision }}</code>；手动执行不会移动下一次定时时点。网络错误时先使用原 request ID 查询，不要直接换一个 ID 重发。
+            运行配置版本：<code>{{ state.snapshot.revision }}</code>；手动执行不会移动下一次定时时点。若网络中断，页面会在上方「最近一次手动请求」保留原请求 ID 供原样查询，切勿新建请求重发。
           </p>
         </template>
       </UiCard>

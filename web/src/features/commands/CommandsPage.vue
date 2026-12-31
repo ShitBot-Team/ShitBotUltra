@@ -205,7 +205,7 @@ function normalizeAdminRole(draft: CommandRecord) {
           @update:model-value="value => { draft.arguments = value ? value.split('\n') : []; clearError(); }"
         />
         <p class="muted">
-          例如 [A-Za-z0-9_]{1,16} 限制一个玩家名参数。Core 使用 Go RE2 校验整段参数；不填写规则表示此命令不接受参数。
+          例如 <code>[A-Za-z0-9_]{1,16}</code> 限制一个玩家名参数。Core 服务端使用正则表达式（支持 RE2 语法）校验整段参数；不填写规则表示此命令不接受参数。
         </p>
       </div>
 

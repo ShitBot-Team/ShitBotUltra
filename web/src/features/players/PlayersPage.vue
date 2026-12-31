@@ -382,7 +382,7 @@ function deliveryModeLabel(mode: string): string {
 
 <template>
   <PageShell :task="view.task">
-    <UiCard title="玩家与背包">
+    <UiCard title="当前网络玩家">
       <div class="panel-toolbar">
         <div class="actions">
           <NetworkPicker :context="context" @change="onNetworkChange" />
@@ -655,11 +655,11 @@ function deliveryModeLabel(mode: string): string {
             label="密码投递方式"
             :model-value="s.resetModal.deliveryMode"
             :items="[
-              { value: 'admin', label: '管理员控制台回显 · admin' },
-              { value: 'auto', label: '自动（私聊 / 找回邮箱）· auto' },
-              { value: 'email', label: '仅发送找回邮箱 · email' },
-              { value: 'private_message', label: '仅机器人私聊 · private_message' },
-              { value: 'both', label: '私聊 + 邮箱双发 · both' },
+              { value: 'admin', label: '管理员控制台回显' },
+              { value: 'auto', label: '自动（私聊 / 找回邮箱）' },
+              { value: 'email', label: '仅发送找回邮箱' },
+              { value: 'private_message', label: '仅机器人私聊' },
+              { value: 'both', label: '私聊 + 邮箱双发' },
             ]"
             @update:model-value="v => { if (s.resetModal) s.resetModal.deliveryMode = v; }"
           />

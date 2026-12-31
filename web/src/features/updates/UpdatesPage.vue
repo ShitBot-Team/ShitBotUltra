@@ -6,6 +6,7 @@ import UiCard from '@/components/UiCard.vue';
 import UiPre from '@/components/UiPre.vue';
 import WhatsChangedModal from '@/components/WhatsChangedModal.vue';
 import { usePage } from '@/composables/usePage';
+import { askConfirm } from '@/composables/useConfirm';
 import { date, safeLink } from '@/utils/format';
 import { updatesAPI, type ReleaseNoteEntry } from './api';
 import type { AppContext } from '@/types/api';
@@ -108,7 +109,12 @@ function installUpdate() {
   const rel = release.value;
   if (!rel) return;
   view.run(async () => {
-    if (!confirm(`升级到 ${rel.version}？Core 将先校验并备份，宿主接管后可能退出或重启。`)) {
+    if (!(await askConfirm({
+      title: `升级到 ${rel.version}？`,
+      message: 'Core 服务端将先校验并备份数据，交由宿主接管升级后可能退出或重启。',
+      confirmLabel: '确认升级',
+      cancelLabel: '取消',
+    }))) {
       return;
     }
     props.context.state.updates = await api.install(rel.version, rel.sha256);
@@ -160,12 +166,12 @@ async function openWhatsChanged() {
 
 <template>
   <PageShell :task="view.task">
-    <UiCard title="宿主版本更新">
+    <UiCard title="Core 服务端版本更新">
       <p class="muted">
         {{
           updateState.enabled
-            ? `仓库：${updateState.repository} · 当前宿主版本：${updateState.current_version}`
-            : '当前宿主没有注册更新功能。请由 CLI / Desktop 按其安装方式管理版本。'
+            ? `仓库：${updateState.repository} · 当前版本：${updateState.current_version}`
+            : '当前运行环境未注册自动更新功能，请按 CLI / Desktop 对应方式升级。'
         }}
       </p>
       <div class="actions">
@@ -194,14 +200,14 @@ async function openWhatsChanged() {
           :disabled="locked"
           @click="openWhatsChanged"
         >
-          What's Changed · 更新日志弹窗
+          查看更新日志
         </button>
       </div>
 
       <div v-if="release" class="form-section">
         <h3>候选版本 {{ release.version }}</h3>
         <p class="muted">
-          {{ release.available ? '有较新的宿主版本。' : '当前版本无需升级。' }}
+          {{ release.available ? '发现较新的可用版本。' : '当前版本无需升级。' }}
         </p>
         <p v-if="releaseUrl">
           <a :href="releaseUrl" target="_blank" rel="noopener noreferrer">
@@ -214,11 +220,11 @@ async function openWhatsChanged() {
         </p>
         <UiPre :value="`SHA-256: ${release.sha256 || '缺少可用摘要，禁止自动安装'}`" />
 
-        <section class="whats-changed-box" aria-label="What's Changed 版本更新日志">
+        <section class="whats-changed-box" aria-label="版本更新日志">
           <div class="whats-changed-head">
             <div>
               <h4>
-                What's Changed · 版本更新日志
+                版本更新日志
                 <span class="muted">
                   ({{ updateState.current_version || '当前版本' }} → {{ release.version }})
                 </span>
@@ -285,7 +291,7 @@ async function openWhatsChanged() {
       :error="modal.error"
       :fallback-message="modal.fallback"
       acknowledge-label="知道了"
-      :show-close="false"
+      :show-close="true"
       @acknowledge="modal.open = false"
       @close="modal.open = false"
     />

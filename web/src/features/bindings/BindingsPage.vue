@@ -12,6 +12,7 @@ import UiPager from '@/components/UiPager.vue';
 import UiSelect from '@/components/UiSelect.vue';
 import UiTable from '@/components/UiTable.vue';
 import { usePage } from '@/composables/usePage';
+import { askConfirm } from '@/composables/useConfirm';
 import { date, downloadJSON } from '@/utils/format';
 import { bindingsAPI, type AddBindingRequest } from './api';
 import type { AppContext, Binding, BotConnectionConfig } from '@/types/api';
@@ -245,9 +246,13 @@ async function submitModal() {
 function removeBinding(item: Binding) {
   view.run(async () => {
     if (
-      !confirm(
-        '撤销 ' + item.player.name + ' 的白名单 / 绑定？启用踢人规则时会尝试踢出玩家。'
-      )
+      !(await askConfirm({
+        title: '撤销白名单 / 绑定',
+        message: `确定撤销玩家「${item.player.name}」的白名单 / 绑定？启用解绑踢人规则时将尝试踢出在线玩家。`,
+        confirmLabel: '确认撤销',
+        cancelLabel: '保留',
+        danger: true,
+      }))
     ) {
       return;
     }
@@ -260,7 +265,7 @@ function removeBinding(item: Binding) {
 
 <template>
   <PageShell :task="view.task">
-    <UiCard title="绑定与白名单">
+    <UiCard title="准入名单与绑定记录">
       <div class="panel-toolbar">
         <div class="actions">
           <NetworkPicker :context="context" @change="onNetworkChange" />
@@ -295,9 +300,10 @@ function removeBinding(item: Binding) {
       />
 
       <UiTable
+        v-if="context.state.network"
         :headers="['玩家', '身份', '账号', '加入时间', '操作']"
         :has-rows="visible.length > 0"
-        no-data="当前页没有符合条件的记录"
+        :no-data="!s.bindings.length && !s.filter.trim() && s.kindFilter === 'all' ? '当前服务器群组暂无绑定或白名单记录' : '当前页没有符合筛选条件的记录'"
       >
         <tr v-for="item in visible" :key="item.network_id + ':' + item.player.name">
           <td>

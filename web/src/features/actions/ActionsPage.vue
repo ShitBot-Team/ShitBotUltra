@@ -2,11 +2,13 @@
 import { computed, reactive } from 'vue';
 import PageShell from '@/components/PageShell.vue';
 import UiCard from '@/components/UiCard.vue';
+import UiEmpty from '@/components/UiEmpty.vue';
 import UiField from '@/components/UiField.vue';
 import UiPre from '@/components/UiPre.vue';
 import UiSelect from '@/components/UiSelect.vue';
 import UiTextarea from '@/components/UiTextarea.vue';
 import { usePage } from '@/composables/usePage';
+import { askConfirm } from '@/composables/useConfirm';
 import { actionsAPI } from './api';
 import type { AppContext, NodeAction, Player } from '@/types/api';
 
@@ -130,7 +132,13 @@ async function sendAction() {
     const payload = buildPayload();
     if (
       definition.effect &&
-      !confirm(`向 ${s.node} 执行“${definition.label}”？\n${JSON.stringify(payload)}`)
+      !(await askConfirm({
+        title: `确认执行「${definition.label}」`,
+        message: `即将向节点「${s.node}」发送一次性动作：${JSON.stringify(payload)}`,
+        confirmLabel: '确认发送',
+        cancelLabel: '取消',
+        danger: true,
+      }))
     ) {
       return;
     }
@@ -144,8 +152,21 @@ async function sendAction() {
 <template>
   <PageShell :task="view.task">
     <UiCard title="发送节点动作">
-      <p class="muted">仅显示节点已声明且当前运行配置允许的动作；在节点管理中保存权限更改后会立即热更新生效。</p>
+      <p class="muted">仅显示节点已声明且当前运行配置允许的动作；在服务器管理中保存权限更改后会立即热更新生效。</p>
 
+      <UiEmpty
+        v-if="!connectedNodes.length"
+        title="当前没有在线的游戏节点"
+        text="请先前往「服务器管理」添加节点并完成游戏端连接，连接上线后即可在此发送管理动作。"
+      >
+        <template #action>
+          <button type="button" class="primary" @click="context.navigate('nodes')">
+            前往服务器管理
+          </button>
+        </template>
+      </UiEmpty>
+
+      <template v-else>
       <div class="form-grid">
         <UiSelect
           label="在线节点"
@@ -214,6 +235,7 @@ async function sendAction() {
       </div>
 
       <p class="muted">命令只发送到游戏控制台。请求失败不会自动重发；结果未知时先到服务器确认。</p>
+      </template>
     </UiCard>
 
     <UiCard v-if="s.result !== null" title="动作结果">

@@ -12,6 +12,7 @@ import UiSelect from '@/components/UiSelect.vue';
 import UiTextarea from '@/components/UiTextarea.vue';
 import UiUpload from '@/components/UiUpload.vue';
 import { usePage } from '@/composables/usePage';
+import { askConfirm } from '@/composables/useConfirm';
 import { date, json, safeLink } from '@/utils/format';
 import { templatesAPI, type TemplateManifest, type TemplateRecord } from './api';
 import type { AppContext, RenderResult } from '@/types/api';
@@ -130,7 +131,13 @@ async function loadTemplateFiles() {
 }
 
 async function chooseTemplate(id: string) {
-  if (dirty() && !confirm('切换模板会丢弃未保存的文件与样式草稿。继续？')) return;
+  if (dirty() && !(await askConfirm({
+    title: '放弃未保存的模板草稿？',
+    message: '切换模板会丢弃未保存的文件与样式草稿。确定继续吗？',
+    confirmLabel: '放弃并切换',
+    cancelLabel: '继续编辑',
+    danger: true,
+  }))) return;
   s.template = await api.get(id);
   clearPreview();
   s.templateRevision =
@@ -147,7 +154,13 @@ async function chooseTemplate(id: string) {
 
 async function readTemplateFile(name: string) {
   if (!name || !s.template) return;
-  if (s.templateDirty && !confirm('读取文件会丢弃未保存的文件草稿。继续？')) return;
+  if (s.templateDirty && !(await askConfirm({
+    title: '放弃未保存的文件草稿？',
+    message: '读取文件会覆盖当前未保存的文件草稿。确定继续吗？',
+    confirmLabel: '放弃并读取',
+    cancelLabel: '继续编辑',
+    danger: true,
+  }))) return;
   const data = await api.file(s.template.id, s.templateRevision, name);
   s.templateFile = name;
   s.templateText = data.text;
@@ -172,7 +185,13 @@ function handleImport(files: File[]) {
     const file = files[0];
     if (!file) return;
     if (file.size > 64 * 1024 * 1024) throw new Error('模板包不能超过 64 MiB');
-    if (dirty() && !confirm('导入后将重新读取模板。继续并放弃未保存的文件与样式草稿？')) return;
+    if (dirty() && !(await askConfirm({
+      title: '放弃未保存的模板草稿？',
+      message: '导入后将重新读取模板，当前未保存的文件与样式草稿会被放弃。确定继续吗？',
+      confirmLabel: '放弃并导入',
+      cancelLabel: '取消',
+      danger: true,
+    }))) return;
     const value = await api.import(file);
     await loadTemplates();
     s.templateDirty = false;
@@ -184,7 +203,13 @@ function handleImport(files: File[]) {
 function onSelectVersion(value: string) {
   view.run(async () => {
     if (!value) return;
-    if (s.templateDirty && !confirm('切换版本会丢弃未保存的草稿。继续？')) return;
+    if (s.templateDirty && !(await askConfirm({
+      title: '放弃未保存的文件草稿？',
+      message: '切换版本会丢弃当前未保存的草稿。确定继续吗？',
+      confirmLabel: '放弃并切换',
+      cancelLabel: '继续编辑',
+      danger: true,
+    }))) return;
     s.templateRevision = value;
     clearPreview();
     s.templateFile = '';
@@ -197,7 +222,12 @@ function onSelectVersion(value: string) {
 function publishSelected() {
   view.run(async () => {
     if (!s.template) return;
-    if (!confirm(`将此内容版本设为 ${s.template.id} 的发布版本？`)) return;
+    if (!(await askConfirm({
+      title: `发布模板「${s.template.id}」？`,
+      message: '确定将当前选中的内容版本设为线上发布版本吗？',
+      confirmLabel: '确认发布',
+      cancelLabel: '取消',
+    }))) return;
     s.template = await api.publish(s.template.id, s.template.revision, s.templateRevision);
     await loadTemplates();
     view.notify('模板发布版本已更新。');
@@ -207,7 +237,13 @@ function publishSelected() {
 function restoreBuiltin() {
   view.run(async () => {
     if (!s.template) return;
-    if (!confirm('将发布版本恢复到最近的内置模板？')) return;
+    if (!(await askConfirm({
+      title: '恢复内置模板？',
+      message: '将把发布版本恢复为最近的内置模板（历史草稿仍会保留）。',
+      confirmLabel: '确认恢复',
+      cancelLabel: '取消',
+      danger: true,
+    }))) return;
     s.template = await api.restore(s.template.id, s.template.revision);
     await loadTemplates();
     view.notify('已恢复内置发布版本，历史草稿仍保留。');
@@ -235,7 +271,13 @@ function saveDraft() {
 function deleteDraftFile() {
   view.run(async () => {
     if (!s.template || !s.templateFile) return;
-    if (!confirm(`在新草稿中删除 ${s.templateFile}？`)) return;
+    if (!(await askConfirm({
+      title: '删除草稿文件？',
+      message: `确定在新草稿中删除「${s.templateFile}」？`,
+      confirmLabel: '确认删除',
+      cancelLabel: '取消',
+      danger: true,
+    }))) return;
     s.template = await api.draft(
       s.template.id,
       s.template.revision,

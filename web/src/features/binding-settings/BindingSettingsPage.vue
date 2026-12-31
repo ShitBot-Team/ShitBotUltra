@@ -61,7 +61,7 @@ const kickAllowedCount = computed(
           :dirty="settings.dirty()"
           :draft="settings.state.draft"
           @save="view.run(() => settings.save())"
-          @reload="view.run(() => settings.load())"
+          @reload="view.run(() => settings.load(true))"
         />
         <div class="form-grid">
           <UiSwitchRow
