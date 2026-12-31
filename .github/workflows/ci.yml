@@ -116,6 +116,7 @@ jobs:
           test -f web/public/favicon.png
           cd web
           npm ci
+          npm run test:utils
           npm run build
           test -f ../internal/webui/dist/index.html
           test -f ../internal/webui/dist/logo.png

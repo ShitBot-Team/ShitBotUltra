@@ -8,7 +8,8 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc --noEmit && vite build"
+    "build": "vue-tsc --noEmit && vite build",
+    "test:utils": "node --experimental-strip-types --test tests/utils.test.ts"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
