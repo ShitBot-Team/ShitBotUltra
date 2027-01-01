@@ -1,25 +1,46 @@
-# Image Template Contract (v1)
+# 图片模板格式规范（v1）
 
-`api/templates/v1` defines the manifest and browser page runtime contract for HTML/CSS image templates rendered via headless Chromium / ChromeHeadlessShell (`sdk/render.APIVersion == 1`).
+定义 ShitBotUltra HTML/CSS 图片模板清单与运行时契约（`sdk/render.APIVersion == 1`），配置和使用见 [docs/rendering.md](../../../docs/rendering.md)。
 
-## Package Requirements
+打包格式为 ZIP（最大 64 MiB，最多 2048 个条目，禁止软链接）。直接选中文件压缩到根目录（不要多套一层外层文件夹），需含 `template.json`（见 [template.manifest.schema.json](template.manifest.schema.json)）和本地 `.html` 入口。总像素（`width * height * scale * scale`）上限为 `32,000,000`。
 
-- Archive format: ZIP (`<= 64 MiB`, `<= 2048` entries, no symlinks).
-- Required root manifest: `template.json` matching [template.manifest.schema.json](template.manifest.schema.json).
-- Entry file: local `.html` inside the template archive. Total viewport pixels (`width * height * scale * scale`) must not exceed `32,000,000`.
+## 最小示例
 
-## Browser Sandbox & Isolation
+`template.json`：
 
-- Templates are served exclusively from a single-use loopback HTTP root (`127.0.0.1:0/<nonce>/`).
-- Non-local network requests (`http://`, `https://`, `ws://`, etc.) are blocked by CDP `Fetch.requestPaused`; all fonts, images, scripts, and CSS must be bundled inside the template package or embedded `data:` URIs.
-- CSP enforced by Core: `sandbox allow-scripts allow-same-origin; default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'`.
+```json
+{
+  "api_version": 1,
+  "id": "example.card",
+  "name": "示例卡片",
+  "version": "1.0.0",
+  "entry": "index.html",
+  "viewport": { "width": 800, "height": 420, "scale": 2 }
+}
+```
 
-## Page Runtime API (`globalThis.ultra`)
+`index.html`：
 
-Before `entry` executes, Core freezes `globalThis.ultra`:
+```html
+<!doctype html>
+<html>
+  <body>
+    <h1 id="title">加载中…</h1>
+    <script>
+      const data = ultra.context.data || {};
+      document.getElementById('title').textContent = data.network_id || 'Hello';
+      ultra.ready();
+    </script>
+  </body>
+</html>
+```
 
-- `ultra.context.data` — validated payload JSON from built-in data providers (`core.online`, `core.profile`, `core.inventory`, `core.performance`), plugins, or render requests.
-- `ultra.context.theme` — merged theme JSON object.
-- `ultra.context.locale` — BCP-47 locale tag (default `zh-CN`).
-- `ultra.context.template` / `ultra.context.version` — active template ID and version.
-- `ultra.ready()` — MUST be invoked by the template script once DOM rendering is complete; Core then waits for `document.fonts.ready`, image completion, two `requestAnimationFrame` ticks, and captures `png` or `jpeg`.
+精确字段以 `template.manifest.schema.json` 为准，内置示例可在 `internal/rendering/builtin/templates/` 中参考。
+
+## 沙盒与页面变量
+
+页面只通过本机一次性地址（`127.0.0.1:0/<nonce>/`）加载。禁止外网请求（`http://`、`https://`、`ws://` 等）、iframe 和 Worker；允许内联 `<script>` 和 `<style>`。字体、图片、CSS 和 JS 要打包进 ZIP 或写成 `data:` URI。
+
+完整 CSP：`sandbox allow-scripts allow-same-origin; default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'`。
+
+脚本执行前会冻结注入 `globalThis.ultra`（直接写 `ultra` 即可）：`ultra.context.data`（来自 `core.online`、`core.profile`、`core.inventory`、`core.performance`、插件或 `/api/v1/renders`）、`ultra.context.theme`、`ultra.context.locale`（默认 `zh-CN`）、`ultra.context.template`、`ultra.context.version`。排版完成后必须调用一次 `ultra.ready()`，Core 等待字体、图片与两帧绘制完毕后再截图。

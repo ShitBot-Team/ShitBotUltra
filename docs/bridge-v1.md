@@ -1,56 +1,82 @@
-# Bridge v1 接入规范
+# Bridge v1 游戏连接协议
 
-Minecraft 服务端（Paper、Folia、Velocity、Bungee 等）通过 `/bridge/v1` WebSocket 协议与 Core 双向通信。公开 Go 类型定义在 [api/bridge/v1/types.go](../api/bridge/v1/types.go)，JSON 结构校验定义在 [api/bridge/v1/envelope.schema.json](../api/bridge/v1/envelope.schema.json)。
+本文给自研 Minecraft 插件或协议客户端的开发者看，说明服务端如何通过 `/bridge/v1` WebSocket 与 Core 通信。定义文件见 [types.go](../api/bridge/v1/types.go)、[envelope.schema.json](../api/bridge/v1/envelope.schema.json) 和 [compat.go](../api/bridge/v1/compat.go)。
 
----
+## 建立连接
 
-## 连接建立与断点恢复
+连接 `ws(s)://<host>/bridge/v1`，请求头带上 `X-SBU-Client: sbu-...`、`Authorization: Bearer <node_token>` 和 `X-SBU-Node-ID: <node_id>`。不要带浏览器 `Origin` 头，关闭 WebSocket 压缩。同一 `node_id` 只允许一条活动连接，重复连接返回 HTTP 409。
 
-1. **握手鉴权**：游戏插件连接 `ws(s)://<host>/bridge/v1`，Header 需携带 `X-SBU-Client: sbu-...`、`Authorization: Bearer <node_token>` 与 `X-SBU-Node-ID: <node_id>`（请勿发送浏览器 `Origin` Header，不开启 WebSocket 压缩）。Core 会先校验 `X-SBU-Client` 与信封中的 `sbu` 字段格式合法性，再执行令牌与节点鉴权及下一步处理。同一 `node_id` 同一时间仅允许一个活动会话，重复连接会返回 HTTP 409。
-2. **发送 `hello`**：连接成功后 10 秒内发送 `kind=control`、`type=hello`、`sequence=0` 且带 `sbu` 字段的信封。节点 ID、`network_id`、`server_id` 必须与 Core 配置匹配；`boot_id` 每次开服重新生成，同一进程内断线重连保持不变。建议同时附带 `mc_api_version`、`min_protocol_version`、`max_protocol_version`、`protocol_versions` 与 `features` 字段供 Core 进行版本展示与兼容性判定。
-3. **接收 `welcome` / `handshake.rejected` 与状态同步**：
-   - 兼容时，Core 返回 `welcome`，其中除心跳规则（默认 20 秒发送一次 WebSocket Ping，10 秒无回应断开）、单条消息上限（默认 3 MiB）、持久化事件游标与 `snapshot_required` 标记外，还会携带 `core_version`、`min_protocol_version`、`max_protocol_version`、`features` 及 `compatibility`（`latest` / `compatible` / `outdated` / `ahead` / `incompatible`）。若客户端低于最新但仍兼容，会话正常运行并提示 `outdated`（可更新）。
-   - 若协议主版本或 `mc_api_version` 低于 Core 最低兼容要求（例如 Core 做了破坏性更新），Core 会在鉴权通过后返回 `kind=control`、`type=handshake.rejected`（携带 `error.code=INCOMPATIBLE_VERSION`、`compatibility` 及 `update_url`）并以 WebSocket `1008` 关闭连接；同时在管理界面与 `NodeStatus` 中保留最近一次被拒绝节点的版本信息与“不适配 · 需更新”提示。
-   - **序号规则**：收发双方向各自维护严格递增的 `sequence`（`1` 到 `2^53-1`），重启或重连新事件必须高于 `resume_sequence`。
-   - **权威节点快照**：配置为 `session_authority: true` 的节点在每次连接后必须优先上报一次最新的全服 `players.snapshot`，使 Core 以真实在线状态为基准恢复。
-4. **确认语义（`ack`）**：Core 将事件写入游标后返回 `ack`；已确认过的游标事件不会重复处理。`ack` 表示 Core 已受理落盘，不代表外部聊天平台已确认送达。队列满时，请求返回 `BUSY`，事件则会触发 `event.rejected` 并断开连接以便客户端重连对账。
+连接后 10 秒内发送 `hello`（`boot_id` 每次开服重新生成，断线重连保持不变）：
 
----
+```json
+{
+  "sbu": "sbu-bridge-v1",
+  "protocol_version": 1,
+  "kind": "control",
+  "type": "hello",
+  "sequence": 0,
+  "payload": {
+    "node_id": "survival",
+    "network_id": "main",
+    "server_id": "survival",
+    "boot_id": "boot-unique-id",
+    "identity_mode": "offline",
+    "mc_api_version": "0.2.0-SNAPSHOT",
+    "min_protocol_version": 1,
+    "max_protocol_version": 1,
+    "protocol_versions": [1],
+    "features": ["server.telemetry"],
+    "capabilities": ["chat.send", "player.kick", "tps.read"]
+  }
+}
+```
 
-## 版本兼容性与后续演进规范
+兼容时 Core 返回 `welcome`，包含心跳间隔（默认 20 秒 ping、10 秒超时）、单包上限（默认 3 MiB）、事件游标、`snapshot_required` 和兼容结论（`latest` / `compatible` / `outdated` / `ahead` / `incompatible`）。版本过旧不兼容时返回 `handshake.rejected`（`INCOMPATIBLE_VERSION`，附 `update_url`）并以 WebSocket `1008` 关闭。
 
-兼容策略集中维护在 [api/bridge/v1/compat.go](../api/bridge/v1/compat.go)，协议编解码适配入口位于 [internal/gateway/minecraft/protocol_adapter.go](../internal/gateway/minecraft/protocol_adapter.go)：
+收发两边各自维护递增 `sequence`（`1` 到 `2^53-1`）。`session_authority: true` 的节点每次连上后要先上报全服 `players.snapshot`。Core 写入游标后返回 `ack`（重复事件不重处理）；注意 `ack` 只代表 Core 已落盘受理，不代表外部群聊已送达。队列满时请求返回 `BUSY`，事件会触发 `event.rejected` 并断开重连。
 
-- **新增非破坏性功能**（可选字段、新事件、新能力）：保持 `MinProtocolVersion` 不变，按需更新 `LatestMCAPIVersion` 与 `KnownFeatures`；旧版 MC API 可继续正常运行并显示 `outdated`（可更新）。
-- **破坏性更新**（旧版客户端无法继续安全通信）：提高 `Version` 与 `MinProtocolVersion`（和/或 `MinCompatibleMCAPIVersion`），必要时将 `AllowLegacyWithoutMCAPIVersion` 设为 `false`。旧版客户端会被结构化拒绝并提示更新。
-- **双协议过渡期**（如同时兼容 v1 与 v2）：在 `protocol_adapter.go` 中注册 `v2ProtocolAdapter`，保留 `MinProtocolVersion = 1`，将 `Version` 与 `MaxProtocolVersion` 提升为 `2`。
+## 消息类型
 
----
-
-## 消息类型一览
-
-| 方向 / Kind | Type | 用途与主要规则 |
+| 方向 / `kind` | `type` | 说明 |
 | --- | --- | --- |
-| 游戏 → Core（Request） | `login.authorize` | 传入 `{ player }` 核验登录白名单与绑定状态，返回放行结果或验证码 |
-| 游戏 → Core（Request） | `binding.get` | 传入 `{ name }` 查询玩家基础绑定状态（不泄露社交账号密钥） |
-| 游戏 → Core（Event） | `players.snapshot` | 仅限权威节点上报当前全服在线玩家（上限 10000 人） |
-| 游戏 → Core（Event） | `player.joined` / `player.left` | 仅限权威节点上报单名玩家进退服事件 |
-| 游戏 → Core（Event） | `inventory.snapshot` | 玩家当前背包 JSON 数据（`format_version: 1`，单条最大 2 MiB） |
-| 游戏 → Core（Event） | `chat.message` | 服内聊天转发（UTF-8 上限 16000 字节；含 `origin_id` 的回声消息不二次转发） |
-| 游戏 → Core（Event） | `server.telemetry` | 可选节点遥测主动上报事件（Payload 同 `ServerPerformance`：含 `tps`、`mspt`、`online_players`、`max_players`、JVM 内存及可选 `cpu_percent` / `system_used_memory_bytes` / `system_total_memory_bytes`） |
-| 游戏 → Core（Event） | `server.ready` | 服务端就绪通知（同一 `boot_id` 至多发送一次通知） |
-| Core → 游戏（Request） | `chat.send` | 向游戏端广播群消息，务必回填或忽略自带 `origin_id` 防止群服死循环 |
-| Core → 游戏（Request） | `player.kick` | 解绑或管理员动作触发踢出玩家 |
-| Core → 游戏（Request） | `command.execute` | 执行配置的控制台指令 |
-| Core → 游戏（Request） | `inventory.read` | 按需采集指定玩家的即时背包快照 |
-| Core → 游戏（Request） | `tps.read` | 查询服务器真实 `tps` / `mspt` / 内存与可选 `cpu_percent` 统计（代理端无法测量时 `tps` 置 `null`）；Core 亦会每 15 秒周期性采样已授权 `tps.read` 的在线节点 |
-| Core → 游戏（Request） | `permission.check` / `placeholder.resolve` | 校验玩家权限节点（`{ player, permission, node }` → `{ player, permission, allowed, source }`）与解析占位符文本（`{ player, text }` → `{ player, text, result }`） |
-| Core → 游戏（Request） | `password.reset` / `password.change` | 重置或修改玩家在登录插件（如 AuthMe 等）中的密码，可选 `require_force_change` 强制下次登录改密（返回 `accepted`、`plugin`、`force_change_applied`）。Core 默认采用 `execution_mode: bridge` 直接转发给子服：未指定 `target_node_id` 时优先路由至玩家当前在线且具备对应精确能力的子服节点，其次优先非代理后端子服（避开 `velocity`/`bungee`/`waterfall`）；子服插件建议参考 EasyBot 的 AuthMe API 流程（`isRegistered` → `changePassword` → 在线且要求强制改密时 `forceLogout`），切勿向控制台或日志输出明文密码 |
+| 游戏 → Core（`request`） | `login.authorize` | 传 `{ "player": { "name": "Steve", "mode": "offline" } }`，返回放行或验证码 |
+| 游戏 → Core（`request`） | `binding.get` | 传 `{ "name": "Steve" }` 查基础绑定状态 |
+| 游戏 → Core（`event`） | `players.snapshot` | 仅权威节点：全服在线玩家（上限 10000） |
+| 游戏 → Core（`event`） | `player.joined` / `player.left` | 仅权威节点：玩家进退服 |
+| 游戏 → Core（`event`） | `inventory.snapshot` | 背包 JSON（`format_version: 1`，上限 2 MiB） |
+| 游戏 → Core（`event`） | `chat.message` | 服内聊天（UTF-8 上限 16000 字节；含 `origin_id` 的回声不二次转发） |
+| 游戏 → Core（`event`） | `server.telemetry` | 主动上报 TPS / MSPT / 人数 / JVM 与系统内存 / CPU |
+| 游戏 → Core（`event`） | `server.ready` | 开服就绪（同 `boot_id` 至多一次） |
+| Core → 游戏（`request`） | `chat.send` | 向游戏广播群消息（忽略自带 `origin_id` 防死循环） |
+| Core → 游戏（`request`） | `player.kick` | 踢出玩家 |
+| Core → 游戏（`request`） | `command.execute` | 执行控制台命令 |
+| Core → 游戏（`request`） | `inventory.read` | 即时采集玩家背包 |
+| Core → 游戏（`request`） | `tps.read` | 查询 TPS / MSPT / 内存 / CPU（代理端测不了填 `null`） |
+| Core → 游戏（`request`） | `permission.check` / `placeholder.resolve` | 校验权限节点 / 解析占位符 |
+| Core → 游戏（`request`） | `password.reset` / `password.change` | 改登录插件密码（Core `execution_mode` 可选 `bridge` / `auto` / `command`，默认 `bridge` 优先发给玩家所在子服；不要把明文密码打进日志或命令行） |
 
----
+最小 `request` 信封示例：
 
-## 请求期限、线程安全与 `RESULT_UNKNOWN`
+```json
+{
+  "sbu": "sbu-bridge-v1",
+  "protocol_version": 1,
+  "kind": "request",
+  "type": "login.authorize",
+  "sequence": 1,
+  "request_id": "req-001",
+  "timeout_ms": 3000,
+  "deadline": "2027-01-01T00:00:03Z",
+  "payload": {
+    "player": { "name": "Steve", "mode": "offline" }
+  }
+}
+```
 
-- **时效控制**：每个 Request 都携带 `request_id`、`deadline` 与 `timeout_ms`（1–30000 ms）；Core 向游戏端下发动作的默认预算上限为 15 秒（每节点至多积压 64 条待确认动作）。
-- **主线程与幂等去重**：游戏端必须依据 Core 附带的 `idempotency_key` 在有界时间窗口内去重，并在对应平台允许的主线程/区域线程上安全执行指令或踢人操作。
-- **不模糊篡改执行结果**：发出请求后遇到断连、超时或协议错包时返回 `RESULT_UNKNOWN`，**不要自动重试，也不要直接当成“未执行”处理**。所有玩家名与 UUID 必须满足所在网络设置的 `identity_mode`（`online`/`forwarded` 必须带标准 UUID）。
+## 超时、线程与 `RESULT_UNKNOWN`
+
+每个 Request 带 `request_id`、`deadline` 和 `timeout_ms`（1–30000 ms）；Core 下发动作默认上限 15 秒，每节点最多积压 64 条。游戏端按 `idempotency_key`（防重复执行唯一键）去重，并切回主线程或区域线程执行。发出后遇断线、超时或回包损坏统一报 `RESULT_UNKNOWN`，不要自动重试。玩家名与 UUID 必须满足群组的 `identity_mode`（`online` / `forwarded` 需带标准 UUID）。
+
+## 协议演进（Core 维护者）
+
+规则集中在 [compat.go](../api/bridge/v1/compat.go) 和 [protocol_adapter.go](../internal/gateway/minecraft/protocol_adapter.go)：非破坏性新增保持 `MinProtocolVersion` 不变并更新 `LatestMCAPIVersion` / `KnownFeatures`；破坏性更新提高 `Version`、`MinProtocolVersion`（和/或 `MinCompatibleMCAPIVersion`），必要时设 `AllowLegacyWithoutMCAPIVersion = false`；双协议过渡时在 `protocol_adapter.go` 注册 `v2ProtocolAdapter`。

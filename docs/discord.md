@@ -1,20 +1,16 @@
-# Discord 机器人接入指南
+# 接入 Discord 机器人
 
-Core 内置独立的 `discord` 适配器，基于 Discord Gateway v10 WebSocket 与 REST API v10 直接收发服务器频道、子区（Thread）与私信消息。
+ShitBotUltra 内置 Discord 机器人支持，填 Bot Token 和 Application / Bot ID 就能连上频道、子区（Thread）和私信。
 
----
+## 配置步骤
 
-## 接入步骤
+1. 打开 [Discord 开发者后台](https://discord.com/developers/applications) 创建或打开应用，在 Bot 页面记下 Bot Token 和纯数字的 Application / Bot ID。
+2. 在 Bot 页面往下拉打开 `Message Content Intent`，然后点底部的 Save Changes 保存。不开这个开关机器人收不到聊天内容和指令。
+3. 到 OAuth2 → URL Generator 勾选 `bot`，权限勾选 `View Channels`、`Send Messages`、`Send Messages in Threads`、`Attach Files`、`Read Message History`，打开生成的链接把机器人邀请进你的服务器。
+4. 在网页后台“机器人适配器 → 新建连接”选 Discord，填 Bot ID 和 Token（接口地址留空即可）。
+5. 保存后重启一次 ShitBotUltra，在目标频道发一条消息，再去“消息路由”下拉框选这个频道或子区。
 
-1. 打开 [Discord Developer Portal](https://discord.com/developers/applications) 创建或选择一个应用，进入 **Bot** 页面获取 **Bot Token** 与 **Application / Bot ID**（纯数字 Snowflake）。
-2. 如需识别群聊聊天文本与 `/指令`，务必在 Bot 设置中开启 **Message Content Intent**（对应位值 `32768`）。
-3. 在控制台 **机器人适配器 -> 新建连接**（或桌面端相应配置界面）选择 **Discord 机器人**：
-   - **账号（Account ID）**：填入数字 Application / Bot ID。
-   - **凭据（Token）**：粘贴 Bot Token（自动存为 `secrets/` 下的 `file:...` 引用）。
-   - **API 来源**：默认留空自动使用 `https://discord.com`。
-4. 保存配置并重启宿主；机器人在目标频道收到第一条消息后，即可在 **消息路由** 的活跃会话下拉框中直接选中对应频道 / 子区 ID。
-
-示例配置（`config.yaml` 节选）：
+## `config.yaml` 示例
 
 ```yaml
 connections:
@@ -22,17 +18,15 @@ connections:
     type: discord
     enabled: true
     endpoint: ''
-    account_id: '123456789012345678'
+    account_id: '123456789012345678'   # Bot / Application ID
     token: file:discord.token
     options:
-      intents: 37377 # GUILDS(1) | GUILD_MESSAGES(512) | DIRECT_MESSAGES(4096) | MESSAGE_CONTENT(32768)
-      shard: [0, 1]
+      intents: 37377                   # 已包含频道与私信收发文字所需权限
+      shard: [0, 1]                    # 单机保持 [0, 1]
 ```
 
----
+## 注意事项
 
-## 使用特性与限制
+每个 Discord 机器人的绑定按 Bot ID 独立保存，不会和 QQ 绑定混在一起。因为 Discord 成员离开事件只区分整个服务器、不区分单个频道，路由的 `unbind_on_leave` 必须保持 `false`。
 
-- **会话与身份隔离**：统一使用 `platform: discord`、`scope: <Bot/Application ID>` 隔离每个机器人的绑定身份；会话 `kind` 区分普通频道 `channel`、子区 `thread` 与私信 `private`。
-- **防误解绑保护**：Discord 成员离群事件仅带服务器（Guild）维度而非特定频道，为避免误伤跨频道成员，**Discord 路由禁止启用 `unbind_on_leave`**。
-- **消息与图片能力**：支持纯文本（单条上限 2000 字符）、图片 URL Embed 与 PNG / JPEG / GIF / WEBP 上传（单张上限 10 MiB）；命令被动回复在 60 分钟 / 4096 条缓存期内关联原消息。发送遇到 HTTP 5xx 或传输中断时标记 `RESULT_UNKNOWN` 且不自动重发。
+单条纯文字上限 2000 字符；图片支持 PNG、JPEG、GIF、WEBP，单张最大 10 MB。发送中途断网或接口报错时会标记结果未知，不会自动重发。

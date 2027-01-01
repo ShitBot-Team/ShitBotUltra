@@ -1,33 +1,68 @@
-# Extension Contract (v1)
+# 本地 JS 插件格式规范（v1）
 
-`api/extensions/v1` defines the manifest and runtime contract for local JavaScript plugins loaded by Core (`sdk/extension.APIVersion == 1`).
+定义 ShitBotUltra 本地 JavaScript 插件的清单和运行时契约（`sdk/extension.APIVersion == 1`），安装和使用见 [docs/plugins.md](../../../docs/plugins.md)。
 
-## Package Requirements
+打包格式为 ZIP（最大 64 MiB，最多 2048 个条目，禁止软链接和 Windows 保留名）。直接选中文件压缩到根目录（不要多套一层外层文件夹），需含 `plugin.json`（见 [plugin.manifest.schema.json](plugin.manifest.schema.json)）和单个打包好的 `.js` 入口（无 Node.js `require`、文件读写、联网或 `setTimeout`）。
 
-- Archive format: ZIP (`<= 64 MiB`, `<= 2048` entries, no symlinks or Windows reserved names).
-- Required root manifest: `plugin.json` matching [plugin.manifest.schema.json](plugin.manifest.schema.json).
-- Entry script: single self-contained `.js` file bundled in the ZIP (no Node.js `require`, filesystem, network, or timer globals).
+## 最小示例
 
-## Exported Lifecycle & Handlers
+`plugin.json`：
 
-- `exports.init(config)` — validates/initializes with administrator-supplied configuration matching `config_schema`.
-- `exports.enable()` / `exports.disable()` / `exports.dispose()` — lifecycle hooks (5s call budget).
-- `exports.onEvent(event)` — receives subscribed events (`message`, `node.connected`, `node.disconnected`, `player.joined`, `player.left`, `players.snapshot`) when granted `events`.
-- `exports.onCommand(request)` — handles declared bot commands (returning string, unified message object, or `null`) when granted `commands`.
-- `exports.tick()` — periodic timer callback when granted `timers` with `tick_seconds > 0`.
-- `exports.providers` — named synchronous JSON data providers when granted `render.provider`.
+```json
+{
+  "api_version": 1,
+  "id": "example.hello",
+  "name": "问候示例",
+  "version": "1.0.0",
+  "author": "ShitBot Team",
+  "license": "AGPL-3.0-only",
+  "entry": "main.js",
+  "capabilities": ["commands"],
+  "commands": [
+    { "name": "hello", "arguments": [], "roles": ["member"], "require_binding": false, "cooldown_seconds": 5 }
+  ],
+  "config_schema": {
+    "type": "object",
+    "properties": { "greeting": { "type": "string", "maxLength": 128 } },
+    "additionalProperties": false
+  }
+}
+```
 
-## Host Call API (`ultra.call(method, request)`)
+`main.js`：
 
-Every call requires both the declared manifest capability and explicit administrator grant (`sdk/extension.Grant`) matching target network/route/node scopes:
+```js
+let greeting = '你好';
+exports.init = function (config) {
+  greeting = config.greeting || '你好';
+};
+exports.onCommand = function (request) {
+  return greeting + '，' + request.actor.display_name + '！';
+};
+```
 
-| Method | Capability | Description |
+完整目录见 [examples/plugins/hello](../../../examples/plugins/hello)。
+
+## 可导出钩子
+
+- `exports.init(config)`：接收管理员填写的配置
+- `exports.enable()` / `exports.disable()` / `exports.dispose()`：启停销毁（单次限 5 秒）
+- `exports.onEvent(event)`：监听 `message`、`node.connected`、`node.disconnected`、`player.joined`、`player.left`、`players.snapshot`（需 `events`）
+- `exports.onCommand(request)`：处理群指令，返回纯文本、消息对象或 `null`（需 `commands`）
+- `exports.tick()`：定时回调（需 `timers` 且 `tick_seconds > 0`）
+- `exports.providers`：给图片模板提供同步 JSON 数据的对象映射（如 `exports.providers = { myData: (req) => ({ ... }) }`，需 `render.provider`）
+
+## `ultra.call(method, request)`
+
+需同时在 `plugin.json` 声明并由管理员在后台勾选授权范围：
+
+| 调用名 | 权限 | 说明 |
 | --- | --- | --- |
-| `bindings.list` | `bindings.read` | Query player bindings in authorized networks |
-| `bindings.add` / `bindings.remove` | `bindings.write` | Modify bindings under unified binding rules |
-| `players.list` | `players.read` | Query player snapshots in authorized networks |
-| `inventory.get` | `inventory.read` | Read latest inventory snapshot in authorized networks |
-| `messages.send` | `messages.send` | Send message to authorized route (`render.request` needed for image segments) |
-| `game.request` | `game.<action>` | Dispatch Bridge action (`chat.send`, `player.kick`, `command.execute`, `inventory.read`, `tps.read`, `permission.check`, `placeholder.resolve`) to authorized nodes |
-| `render.request` | `render.request` | Render image template to temporary `resource_id` |
-| `storage.get` / `storage.set` | `storage` | Per-plugin isolated KV storage (`<= 64 KiB` per key, `<= 256 KiB` total) |
+| `bindings.list` | `bindings.read` | 查询已授权群组的绑定 |
+| `bindings.add` / `bindings.remove` | `bindings.write` | 按 Core 规则增删绑定 |
+| `players.list` | `players.read` | 查询玩家快照 |
+| `inventory.get` | `inventory.read` | 读取最新背包快照 |
+| `messages.send` | `messages.send` | 向已授权路由发消息（带图片还需 `render.request`） |
+| `game.request` | `game.<动作>` | 下发节点动作（字段见 [Bridge v1](../../../docs/bridge-v1.md)） |
+| `render.request` | `render.request` | 渲染图片并拿到临时 `resource_id` |
+| `storage.get` / `storage.set` | `storage` | 插件专属 KV 存储（单键 64 KiB，总计 256 KiB） |

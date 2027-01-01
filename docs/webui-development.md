@@ -1,34 +1,39 @@
-# WebUI 功能开发指南
+# WebUI 开发说明
 
-Core 控制台完全构建在 [web/src/](../web/src/) 的 **Vue 3 (`<script setup lang="ts">`) + TypeScript + Tailwind CSS v4** 之上，严格遵循内容安全策略（CSP）：**不使用运行时模板编译、不引入外链 CDN、不编写内联 `style` 属性**。执行 `npm run build` 后将打包输出到 [internal/webui/dist/](../internal/webui/dist/)，由 Go `embed.FS` 直接嵌入二进制。
+源码位于 [web/src/](../web/src/)（Vue 3 `<script setup lang="ts">` + TypeScript + Tailwind CSS v4），构建产物提交到 [internal/webui/dist/](../internal/webui/dist/)，由 Go 编译时直接打进二进制。
 
----
+受 CSP 限制，不要使用运行时模板编译、外链 CDN 或静态内联 `style="..."` 属性；动态样式尽量用 Tailwind 类名或 CSS 变量。
 
-## 目录职责划分
+## 目录结构
 
-| 路径 | 职责说明 |
+| 路径 | 职责 |
 | --- | --- |
-| `web/src/app/routes.ts` | 分组定义、导航图标与页面动态 `import()` 入口（新增页面只需改这里） |
-| `web/src/composables/useSession.ts` | 登录状态、全局网络/连接摘要、SSE 事件订阅及登出清理 |
-| `web/src/app/{AppShell,LoginView}.vue` | 侧边栏导航、顶部栏、后台任务气泡与登录页 |
-| `web/src/api/{client,core,events}.ts` | 统一的 Bearer 请求客户端、超时/取消、错误码映射与 SSE 重连 |
-| `web/src/components/` | 表单、表格、分页、上传、开关及 `CollectionShell.vue` 通用列表编辑器 |
-| `web/src/composables/{usePage,useSettings,useTheme}.ts` | 页面级 `AbortSignal` 生命周期、忙碌锁、未保存提示与分区 ETag 表单保存 |
-| `web/src/features/<name>/` | 各功能页面（`*Page.vue`）与接口适配（`api.ts`） |
-| `web/src/style.css` | Tailwind CSS v4（`@import "tailwindcss";`）、主题变量与全局布局/组件样式 |
+| `web/src/app/routes.ts` | 侧边栏分组、图标和页面动态加载入口 |
+| `web/src/composables/useSession.ts` | 登录状态、全局摘要、SSE 订阅与登出清理 |
+| `web/src/app/{AppShell,LoginView}.vue` | 侧栏、顶栏、任务气泡与登录页 |
+| `web/src/api/{client,core,events}.ts` | 统一请求封装（Bearer Token、取消、错误映射、SSE 重连） |
+| `web/src/components/` | 通用组件及 `CollectionShell.vue` 列表编辑器 |
+| `web/src/composables/{usePage,useSettings,useTheme}.ts` | 取消信号、防连点、未保存提示和分区 ETag 保存 |
+| `web/src/features/<name>/` | 各功能页面（`*Page.vue` + `api.ts`） |
+| `web/src/style.css` | Tailwind CSS v4 与主题样式 |
 
----
+## 新增页面
 
-## 新增一个功能页面
+先在后端和 [openapi.yaml](../api/admin/v1/openapi.yaml) 定义好接口，再在 `web/src/features/<name>/` 新建 `api.ts` 和 `*Page.vue`（列表配置页复用 `CollectionShell.vue`）：
 
-1. **后端先行**：先在 Core 服务与 [api/admin/v1/openapi.yaml](../api/admin/v1/openapi.yaml) 定义接口与校验规则，再编写前端。
-2. **创建模块**：在 `web/src/features/<name>/` 下新建 `*Page.vue` 和 `api.ts`。页面内部状态用局部 `reactive` / `ref` 管理，请求函数接收来自 `usePage(context)` 的 `view.signal`。
-3. **遵循页面生命周期**：组件接收 `defineProps<{ context: AppContext }>()`，通过 `usePage(context, { load, dirty, dispose })` 接入顶部刷新、离开未保存确认与资源释放（`Blob URL` / 定时器），并用 `<PageShell :task="view.task">` 包裹页面主体。
-4. **注册路由**：在 `web/src/app/routes.ts` 增加一条路由元数据即可接入搜索、直达路由与按需加载。
+```ts
+// api.ts
+import { request } from '@/api/client';
 
-最简页面骨架：
+export function featureAPI(signal: AbortSignal) {
+  return {
+    list: () => request<{ items: Array<{ name: string }> }>('/example', { signal }),
+  };
+}
+```
 
 ```vue
+<!-- ExamplePage.vue -->
 <script setup lang="ts">
 import { ref } from 'vue';
 import PageShell from '@/components/PageShell.vue';
@@ -42,11 +47,10 @@ const props = defineProps<{ context: AppContext }>();
 const items = ref<Array<{ name: string }>>([]);
 
 const view = usePage(props.context, {
-  load: async () => {
-    items.value = (await api.list()).items;
+  load: async (signal) => {
+    items.value = (await featureAPI(signal).list()).items;
   },
 });
-const api = featureAPI(view.signal);
 </script>
 
 <template>
@@ -62,14 +66,10 @@ const api = featureAPI(view.signal);
 </template>
 ```
 
-如果是“配置列表”类页面（如节点、路由、命令、定时任务），推荐直接复用 `CollectionShell.vue` 组件，并在提交前使用当前页草稿构造 `create` 默认值与 `validate` 提示，避免重复编写增删改与 ETag 冲突处理。
+（若 `usePage` 实际通过 `view.signal` 传信号，记得在 `load` 回调内部再调用 `featureAPI(view.signal)`，别在 `usePage` 前引用未初始化的 `const api`。）最后在 `web/src/app/routes.ts` 加一条路由元数据。
 
----
+## 开发约定
 
-## 开发与安全约定
+所有请求走 `api/client.ts`（同源 `/api/v1/`），不要把管理口令存进 `localStorage`、URL 或日志。收到 409（`REVISION_CONFLICT`）时保留草稿并提示冲突，不要静默重试覆盖。表单体现磁盘上的 `config.yaml`，在线状态和可执行动作以运行接口为准。外链经 `safeLink` 限制为 `http:` / `https:`，不要在控制台域内直接执行上传模板的 HTML/JS。
 
-- **所有请求走 `api/client.ts`**：仅请求同源 `/api/v1/`；绝对不要把管理员 Token 写入 `localStorage`、URL 参数或调试日志。
-- **不吞掉并发冲突**：写操作收到 `REVISION_CONFLICT`（HTTP 409）时，保留用户当前草稿并明确提示冲突，不要在后台静默用新版本重试覆盖他人改动。
-- **正确区分草稿与运行快照**：表单配置体现的是磁盘上待生效的 `config.yaml`；节点在线状态、在线玩家、远程可执行动作权限一律以当前运行中状态为准。
-- **防 XSS 与 CSP 合规**：外链使用 `safeLink` 限制协议为 `http:` / `https:`；模板内容仅通过受控 JSON 文本编辑器修改，不在控制台域内直接执行模板 HTML/JS；样式使用 Tailwind CSS v4 工具类与 `web/src/style.css`，禁止编写内联 `style` 属性。
-- **构建与验证**：开发调试可用 `cd web && npm run dev`；提交前务必运行 `cd web && npm ci && npm run build` 生成最新的 `internal/webui/dist/` 并执行 `go test ./internal/webui`。
+调试时在 `web/` 执行 `npm run dev`（注意 `web/vite.config.ts` 的 `/api` 代理默认指向 `http://127.0.0.1:8080`；本机 Core 若跑在默认 `17880`，可先用 `--port 8080` 启动 Core 或临时改代理端口）。提交前执行 `cd web && npm ci && npm run build` 更新 `internal/webui/dist/`，再运行 `go test ./internal/webui`。
